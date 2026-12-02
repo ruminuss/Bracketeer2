@@ -18,6 +18,7 @@ import org.eclipse.ui.plugin.AbstractUIPlugin;
 import org.osgi.framework.BundleContext;
 
 import bracketeer3.core.PartListener;
+import bracketeer3.preferences.LegacyPreferencesImporter;
 
 /**
  * The activator class controls the plug-in life cycle
@@ -47,6 +48,8 @@ public class Activator extends AbstractUIPlugin {
     public void start(final BundleContext context) throws Exception {
         super.start(context);
         plugin = this;
+        // Preferences work headless, so import before (and outside) the workbench guard.
+        LegacyPreferencesImporter.runAtStartup();
         // Normal install happens from core.Startup.earlyStartup(). Everything below runs only when
         // the workbench is already up (plugin activated late); skipped in headless tests.
         if (PlatformUI.isWorkbenchRunning()) {
