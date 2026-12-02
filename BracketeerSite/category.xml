@@ -7,12 +7,7 @@
       <category name="bracketeer3"/>
    </feature>
    <feature id="bracketeer3.cdt.feature" version="1.0.0.qualifier">
-      <category name="bracketeer3.optional"/>
+      <category name="bracketeer3"/>
    </feature>
    <category-def name="bracketeer3" label="Bracketeer3"/>
-   <category-def name="bracketeer3.optional" label="Bracketeer3 (CDT)">
-      <description>
-         CDT support (unsupported)
-      </description>
-   </category-def>
 </site>

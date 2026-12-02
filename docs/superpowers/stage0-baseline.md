@@ -17,6 +17,7 @@
 
 2. Help → Install New Software → Add… → Archive… → 아래 zip 선택 → 이름 칸은 비워도 됨 → Add
    - 기준: `D:\workspace\bracketeer2\fork\BracketeerSite\target\BracketeerSite-2.0.0-SNAPSHOT.zip`
+   - 이름 변경 후: `D:\workspace\bracketeer2\fork\BracketeerSite\target\BracketeerSite-1.0.0-SNAPSHOT.zip` (기능 이름이 "Bracketeer3 …"로 보여야 함)
    - "Group items by category"를 끄면 기능 3개가 보인다. 모두 선택 → Next → 라이선스 동의 → Finish → "서명되지 않은 콘텐츠" 경고에서 Install Anyway → 재시작
 3. 시험 프로젝트 만들기
    - File → New → Java Project → 이름 `jtest` → Finish. `src`에 클래스 `T` 생성 후 아래 Java 코드 붙여넣기
