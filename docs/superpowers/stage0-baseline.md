@@ -84,16 +84,16 @@ void unmatched() {
 
 | # | 항목 | 기준 (2.0.0, 이름 변경 전) | 이름 변경 후 | 최종 (테스트·이전 지원 후) |
 | --- | --- | --- | --- | --- |
-| 1 | Help → About → Installation Details에 Core·JDT·CDT 기능 3개 (표시 이름 기록) | OK | | |
-| 2 | Preferences → General → Editors 아래 Bracketeer 페이지 3개가 열림, 각 페이지에서 F1 도움말 | OK | | |
-| 3a | Java: 커서를 `if` 안에 두면 감싼 괄호 쌍들이 색으로 강조 | OK | | |
-| 3b | Java: 닫는 `}` 뒤 회색 힌트 (`for`, `if`, `while`, 메서드 이름) | OK (최소 줄 수 1로 낮춘 뒤. 기본 15에서는 `class T`에만 표시 — 정상 동작) | | |
-| 3c | Java: `(1 + 2;`의 `(`가 짝 없음으로 강조되고 왼쪽·오른쪽 눈금자에 표시 | OK | | |
-| 4a | C++: 3a와 같음 | OK | | |
-| 4b | C++: 3b와 같음 | OK (최소 줄 수 1로 낮춘 뒤) | | |
-| 4c | C++: 3c와 같음 | OK | | |
-| 5 | 툴바 토글 버튼 3개 동작, Ctrl+[ 다음 Ctrl+S(주변 괄호), Ctrl+[ 다음 Ctrl+H(힌트) | 툴바 버튼 안 보임, 단축키는 동작 | | |
-| 6 | 닫는 `}`에 마우스를 올리면 화면 밖 `{` 줄 팝업 | OK | | |
-| 7 | Error Log에 Bracketeer 관련 오류 없음 (있으면 메시지 기록) | OK | | |
+| 1 | Help → About → Installation Details에 Core·JDT·CDT 기능 3개 (표시 이름 기록) | OK | OK (Bracketeer3 / JDT support / CDT support, 분류 하나로 통합) | |
+| 2 | Preferences → General → Editors 아래 Bracketeer 페이지 3개가 열림, 각 페이지에서 F1 도움말 | OK | OK | |
+| 3a | Java: 커서를 `if` 안에 두면 감싼 괄호 쌍들이 색으로 강조 | OK | OK | |
+| 3b | Java: 닫는 `}` 뒤 회색 힌트 (`for`, `if`, `while`, 메서드 이름) | OK (최소 줄 수 1로 낮춘 뒤. 기본 15에서는 `class T`에만 표시 — 정상 동작) | OK (최소 줄 수 1) | |
+| 3c | Java: `(1 + 2;`의 `(`가 짝 없음으로 강조되고 왼쪽·오른쪽 눈금자에 표시 | OK | OK | |
+| 4a | C++: 3a와 같음 | OK | OK | |
+| 4b | C++: 3b와 같음 | OK (최소 줄 수 1로 낮춘 뒤) | OK (최소 줄 수 1) | |
+| 4c | C++: 3c와 같음 | OK | OK | |
+| 5 | 툴바 토글 버튼 3개 동작, Ctrl+[ 다음 Ctrl+S(주변 괄호), Ctrl+[ 다음 Ctrl+H(힌트) | 툴바 버튼 안 보임, 단축키는 동작 | OK — 툴바 버튼 3개 보임 (코어 jar에 icons/ 누락 수정, b78465b) | |
+| 6 | 닫는 `}`에 마우스를 올리면 화면 밖 `{` 줄 팝업 | OK | OK | |
+| 7 | Error Log에 Bracketeer 관련 오류 없음 (있으면 메시지 기록) | OK | OK (아이콘 오류 해결 후. 남은 항목은 다른 플러그인 것) | |
 | 8 | (최종만) 예전 설정 가져오기: Task 9 Step 2 | — | — | |
 | 9 | (최종만, 선택) 원본과 함께 설치 시 안내 한 번 | — | — | |
