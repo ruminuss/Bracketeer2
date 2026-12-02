@@ -11,14 +11,20 @@
 package bracketeer3;
 
 import org.eclipse.core.runtime.IStatus;
+import org.eclipse.core.runtime.preferences.IEclipsePreferences;
+import org.eclipse.core.runtime.Platform;
 import org.eclipse.core.runtime.Status;
+import org.eclipse.core.runtime.preferences.InstanceScope;
+import org.eclipse.jface.dialogs.MessageDialog;
 import org.eclipse.swt.widgets.Display;
 import org.eclipse.ui.PlatformUI;
 import org.eclipse.ui.plugin.AbstractUIPlugin;
+import org.osgi.framework.Bundle;
 import org.osgi.framework.BundleContext;
 
 import bracketeer3.core.PartListener;
 import bracketeer3.preferences.LegacyPreferencesImporter;
+import bracketeer3.preferences.Messages;
 
 /**
  * The activator class controls the plug-in life cycle
@@ -50,12 +56,49 @@ public class Activator extends AbstractUIPlugin {
         plugin = this;
         // Preferences work headless, so import before (and outside) the workbench guard.
         LegacyPreferencesImporter.runAtStartup();
+        final boolean upstreamPresent = detectUpstream();
         // Normal install happens from core.Startup.earlyStartup(). Everything below runs only when
         // the workbench is already up (plugin activated late); skipped in headless tests.
         if (PlatformUI.isWorkbenchRunning()) {
             // install() is idempotent, so this is safe alongside earlyStartup().
             Display.getDefault().asyncExec(() -> PartListener.getInstance().install());
-            // Later tasks: legacy-pref import and upstream-conflict dialog go here.
+            if (upstreamPresent) {
+                Display.getDefault().asyncExec(Activator::showUpstreamWarningOnce);
+            }
+        }
+    }
+
+    private static final String UPSTREAM_WARNING_SHOWN = "Upstream.WarningShown"; //$NON-NLS-1$
+
+    /** Never throws; logs a warning when the original Bracketeer2 is running alongside. */
+    private static boolean detectUpstream() {
+        try {
+            final boolean present = UpstreamConflictDetector.isUpstreamPresent(name -> {
+                final Bundle b = Platform.getBundle(name);
+                return b == null ? null : Integer.valueOf(b.getState());
+            });
+            if (present) {
+                log(Messages.UpstreamConflict_text);
+            }
+            return present;
+        } catch (final RuntimeException e) {
+            log(e);
+            return false;
+        }
+    }
+
+    private static void showUpstreamWarningOnce() {
+        try {
+            final IEclipsePreferences node = InstanceScope.INSTANCE.getNode(PLUGIN_ID);
+            if (node.getBoolean(UPSTREAM_WARNING_SHOWN, false)) {
+                return;
+            }
+            node.putBoolean(UPSTREAM_WARNING_SHOWN, true);
+            node.flush();
+            MessageDialog.openInformation(PlatformUI.getWorkbench().getDisplay().getActiveShell(), "Bracketeer3", //$NON-NLS-1$
+                    Messages.UpstreamConflict_text);
+        } catch (final Exception e) {
+            log(e);
         }
     }
 
