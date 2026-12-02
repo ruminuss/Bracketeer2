@@ -5,3 +5,4 @@ bin/
 target/
 .omc/
 .superpowers/
+.tycho-consumer-pom.xml
