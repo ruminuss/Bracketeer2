@@ -5,10 +5,10 @@
     xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
     <modelVersion>4.0.0</modelVersion>
     <parent>
-        <groupId>me.glindholm.plugin</groupId>
-        <artifactId>bracketeer2</artifactId>
-        <version>2.0.0-SNAPSHOT</version>
+        <groupId>bracketeer3</groupId>
+        <artifactId>bracketeer3</artifactId>
+        <version>1.0.0-SNAPSHOT</version>
     </parent>
-    <artifactId>me.glindholm.plugin.bracketeer2.JDT</artifactId>
+    <artifactId>bracketeer3.jdt</artifactId>
     <packaging>eclipse-plugin</packaging>
 </project>

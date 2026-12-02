@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <feature
-      id="me.glindholm.plugin.bracketeer2.feature"
-      label="Bracketeer2"
-      version="2.0.0.qualifier"
+      id="bracketeer3.feature"
+      label="Bracketeer3"
+      version="1.0.0.qualifier"
       provider-name="George Lindholm">
 
-   <description url="https://github.com/gnl42/Bracketeer2">
-      Bracketeer2 is a multi-language brackets assistant.
+   <description>
+      Bracketeer3 is a multi-language brackets assistant.
 - Coloring matching bracket
 - Telling you what statement this bracket closes (class, function,
 if, etc...)
@@ -23,10 +23,6 @@ without it.
       %license
    </license>
 
-   <url>
-      <update url="https://gnl42.github.io/Bracketeer2-update/"/>
-   </url>
-
    <requires>
       <import plugin="org.eclipse.ui"/>
       <import plugin="org.eclipse.core.runtime"/>
@@ -36,7 +32,7 @@ without it.
    </requires>
 
    <plugin
-         id="me.glindholm.plugin.bracketeer2.core"
+         id="bracketeer3.core"
          version="0.0.0"/>
 
 </feature>

@@ -1,9 +1,9 @@
 Manifest-Version: 1.0
 Bundle-ManifestVersion: 2
 Bundle-Name: %Bundle-Name
-Bundle-SymbolicName: me.glindholm.plugin.bracketeer2.core;singleton:=true
-Bundle-Version: 2.0.0.qualifier
-Bundle-Activator: me.glindholm.plugin.bracketeer2.Activator
+Bundle-SymbolicName: bracketeer3.core;singleton:=true
+Bundle-Version: 1.0.0.qualifier
+Bundle-Activator: bracketeer3.Activator
 Bundle-Vendor: %Bundle-Vendor
 Require-Bundle: org.eclipse.ui,
  org.eclipse.core.runtime,
@@ -11,7 +11,7 @@ Require-Bundle: org.eclipse.ui,
  org.eclipse.ui.editors,
  org.eclipse.core.resources
 Bundle-RequiredExecutionEnvironment: JavaSE-21
-Export-Package: me.glindholm.plugin.bracketeer2.common,
- me.glindholm.plugin.bracketeer2.extensionpoint
+Export-Package: bracketeer3.common,
+ bracketeer3.extensionpoint
 Bundle-ClassPath: .
 Bundle-ActivationPolicy: lazy

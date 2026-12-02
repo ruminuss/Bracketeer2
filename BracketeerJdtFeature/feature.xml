@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <feature
-      id="me.glindholm.plugin.bracketeer2.JDTFeature"
-      label="Bracketeer JDT support"
-      version="2.0.0.qualifier"
+      id="bracketeer3.jdt.feature"
+      label="Bracketeer3 JDT support"
+      version="1.0.0.qualifier"
       provider-name="George Lindholm">
 
-   <description url="https://github.com/gnl42/Bracketeer2">
-      This plugin is an extension for the Bracketeer plugin.
+   <description>
+      This plugin is an extension for the Bracketeer3 plugin.
 It adds support for the JDT (Java) eclipse tool.
    </description>
 
@@ -18,13 +18,9 @@ It adds support for the JDT (Java) eclipse tool.
       %license
    </license>
 
-   <url>
-      <update url="https://gnl42.github.io/Bracketeer2-update/"/>
-   </url>
-
    <requires>
       <import plugin="org.eclipse.core.runtime"/>
-      <import plugin="me.glindholm.plugin.bracketeer2.core"/>
+      <import plugin="bracketeer3.core"/>
       <import plugin="org.eclipse.jface.text"/>
       <import plugin="org.eclipse.ui"/>
       <import plugin="org.eclipse.jdt.core"/>
@@ -32,7 +28,7 @@ It adds support for the JDT (Java) eclipse tool.
    </requires>
 
    <plugin
-         id="me.glindholm.plugin.bracketeer2.JDT"
+         id="bracketeer3.jdt"
          version="0.0.0"/>
 
 </feature>

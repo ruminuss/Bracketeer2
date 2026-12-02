@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8" standalone="no"?>
 <?pde version="3.8"?>
-<target name="Bracketeer2 - Eclipse 2026-09">
+<target name="Bracketeer3 - Eclipse 2026-09">
     <locations>
         <!-- Eclipse 2026-09 simultaneous release (Platform 4.41, JDT, CDT 12.6). Pinned to the GA build for reproducible builds. -->
         <location includeAllPlatforms="false" includeConfigurePhase="true" includeMode="planner" includeSource="true" type="InstallableUnit">
