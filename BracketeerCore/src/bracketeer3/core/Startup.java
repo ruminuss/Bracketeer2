@@ -11,10 +11,12 @@
 package bracketeer3.core;
 
 import org.eclipse.ui.IStartup;
+import org.eclipse.ui.PlatformUI;
 
 public class Startup implements IStartup {
     @Override
     public void earlyStartup() {
-        // nothing, I just want the plugin to be loaded
+        // Runs after the workbench is up (non-UI thread); install() is idempotent.
+        PlatformUI.getWorkbench().getDisplay().asyncExec(() -> PartListener.getInstance().install());
     }
 }

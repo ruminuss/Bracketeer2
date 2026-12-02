@@ -40,6 +40,7 @@ import bracketeer3.commands.SourceProvider;
 
 public class PartListener implements IWindowListener, IPartListener2 {
     private static PartListener sInstance = new PartListener();
+    private boolean fInstalled;
     private final Collection<IWorkbenchWindow> fWindows = new HashSet<>();
     private final HashMap<IWorkbenchPart, BracketsHighlighter> _activeMap;
     private final ProcessorsRegistry _processorsRegistry;
@@ -55,7 +56,11 @@ public class PartListener implements IWindowListener, IPartListener2 {
         return sInstance;
     }
 
-    public void install() {
+    /** Idempotent: a second call without an intervening uninstall() is a no-op. Call on the UI thread. */
+    public synchronized void install() {
+        if (fInstalled) {
+            return;
+        }
         final IWorkbench workbench = PlatformUI.getWorkbench();
         if (workbench == null) {
             Activator.log(Messages.PartListener_ErrWorkbanch);
@@ -64,6 +69,7 @@ public class PartListener implements IWindowListener, IPartListener2 {
 
         final ISourceProviderService srcService = workbench.getService(ISourceProviderService.class);
         final ISourceProvider src = srcService.getSourceProvider(SourceProvider.PLUGIN_NAME);
+        fInstalled = true;
         m_listeners.add((IActiveProcessorListener) src);
 
         // listen for new windows
@@ -86,7 +92,8 @@ public class PartListener implements IWindowListener, IPartListener2 {
 
     }
 
-    public void uninstall() {
+    public synchronized void uninstall() {
+        fInstalled = false;
         for (final IWorkbenchWindow window : fWindows) {
             unregister(window);
         }

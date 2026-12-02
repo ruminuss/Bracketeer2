@@ -23,7 +23,6 @@
     </modules>
     <properties>
         <tycho.version>5.0.4</tycho.version>
-        <tycho.test.jvmArgs>-Xmx512m</tycho.test.jvmArgs>
         <ui.test.vmargs>-Xmx512m</ui.test.vmargs>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
 
@@ -240,6 +239,7 @@
                 <groupId>org.eclipse.tycho</groupId>
                 <artifactId>tycho-surefire-plugin</artifactId>
                 <configuration>
+                    <failIfNoTests>true</failIfNoTests>
                     <!--<showEclipseLog>true</showEclipseLog> -->
                     <!--<testFailureIgnore>true</testFailureIgnore> -->
                     <argLine>${ui.test.vmargs}</argLine>

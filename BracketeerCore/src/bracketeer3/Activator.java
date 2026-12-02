@@ -47,9 +47,12 @@ public class Activator extends AbstractUIPlugin {
     public void start(final BundleContext context) throws Exception {
         super.start(context);
         plugin = this;
-        // Skip UI initialisation when no workbench is running (e.g. headless tests)
+        // Normal install happens from core.Startup.earlyStartup(). Everything below runs only when
+        // the workbench is already up (plugin activated late); skipped in headless tests.
         if (PlatformUI.isWorkbenchRunning()) {
+            // install() is idempotent, so this is safe alongside earlyStartup().
             Display.getDefault().asyncExec(() -> PartListener.getInstance().install());
+            // Later tasks: legacy-pref import and upstream-conflict dialog go here.
         }
     }
 
