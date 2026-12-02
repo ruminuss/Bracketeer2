@@ -11,9 +11,9 @@
 package bracketeer3;
 
 import org.eclipse.core.runtime.IStatus;
-import org.eclipse.core.runtime.preferences.IEclipsePreferences;
 import org.eclipse.core.runtime.Platform;
 import org.eclipse.core.runtime.Status;
+import org.eclipse.core.runtime.preferences.IEclipsePreferences;
 import org.eclipse.core.runtime.preferences.InstanceScope;
 import org.eclipse.jface.dialogs.MessageDialog;
 import org.eclipse.swt.widgets.Display;
@@ -78,7 +78,7 @@ public class Activator extends AbstractUIPlugin {
                 return b == null ? null : Integer.valueOf(b.getState());
             });
             if (present) {
-                log(Messages.UpstreamConflict_text);
+                warn(Messages.UpstreamConflict_text);
             }
             return present;
         } catch (final RuntimeException e) {
@@ -135,6 +135,10 @@ public class Activator extends AbstractUIPlugin {
 
     public static void log(final String message) {
         getDefault().getLog().log(new Status(IStatus.ERROR, PLUGIN_ID, message));
+    }
+
+    public static void warn(final String message) {
+        getDefault().getLog().log(new Status(IStatus.WARNING, PLUGIN_ID, message));
     }
 
     public static void trace(final String message) {
