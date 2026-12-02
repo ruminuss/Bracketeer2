@@ -326,9 +326,9 @@ implements CaretListener, Listener, PaintListener, IDisposable, IPainter, IProce
         }
 
         try {
-            final int charWidth = gc.getFontMetrics().getAverageCharWidth();
+            final double charWidth = gc.getFontMetrics().getAverageCharacterWidth();
 
-            caret = _textWidget.getOffsetAtPoint(new Point(x + charWidth / 2, y));
+            caret = _textWidget.getOffsetAtPoint(new Point(x + (int) (charWidth / 2), y));
             caret = ((ProjectionViewer) _sourceViewer).widgetOffset2ModelOffset(caret);
             if (caret > 0) {
                 caret--;

@@ -19,7 +19,7 @@
         <module>BracketeerSite</module>
     </modules>
     <properties>
-        <tycho.version>4.0.4</tycho.version>
+        <tycho.version>5.0.4</tycho.version>
         <tycho.test.jvmArgs>-Xmx512m</tycho.test.jvmArgs>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
 
@@ -190,7 +190,7 @@
                 <groupId>org.eclipse.tycho</groupId>
                 <artifactId>tycho-compiler-plugin</artifactId>
                 <configuration>
-                    <release>17</release>
+                    <release>21</release>
                     <optimize>true</optimize>
                     <showWarnings>true</showWarnings>
                 </configuration>

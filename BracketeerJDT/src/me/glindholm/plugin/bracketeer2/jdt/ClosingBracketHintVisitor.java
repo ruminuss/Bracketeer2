@@ -14,6 +14,7 @@ import java.util.EmptyStackException;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Stack;
+import java.util.StringJoiner;
 
 import org.eclipse.jdt.core.dom.ASTNode;
 import org.eclipse.jdt.core.dom.ASTVisitor;
@@ -166,7 +167,12 @@ public class ClosingBracketHintVisitor extends ASTVisitor {
             if (node.isDefault()) {
                 hint = "default"; //$NON-NLS-1$
             } else {
-                hint = "case: " + node.getExpression(); //$NON-NLS-1$
+                // expressions() replaces the deprecated getExpression() and covers "case A, B ->"
+                final StringJoiner labels = new StringJoiner(", "); //$NON-NLS-1$
+                for (final Object expr : node.expressions()) {
+                    labels.add(String.valueOf(expr));
+                }
+                hint = "case: " + labels; //$NON-NLS-1$
             }
 
             final int startLoc = node.getStartPosition();

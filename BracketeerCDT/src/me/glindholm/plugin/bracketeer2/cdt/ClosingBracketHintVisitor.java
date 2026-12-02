@@ -37,6 +37,7 @@ import org.eclipse.cdt.core.dom.ast.IASTStatement;
 import org.eclipse.cdt.core.dom.ast.IASTSwitchStatement;
 import org.eclipse.cdt.core.dom.ast.IASTWhileStatement;
 import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTIfStatement;
+import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTNameSpecifier;
 import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTNamedTypeSpecifier;
 import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTQualifiedName;
 import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTTemplateId;
@@ -407,9 +408,11 @@ public class ClosingBracketHintVisitor extends ASTVisitor {
             final IASTNode[] args = ((ICPPASTTemplateId) name).getTemplateArguments();
             addBrackets(args);
         } else if (name instanceof ICPPASTQualifiedName) {
-            final IASTName[] names = ((ICPPASTQualifiedName) name).getNames();
-            for (final IASTName n : names) {
-                addBrackets(n);
+            // getNames() was removed from CDT; segments may also be decltype specifiers
+            for (final ICPPASTNameSpecifier segment : ((ICPPASTQualifiedName) name).getAllSegments()) {
+                if (segment instanceof IASTName) {
+                    addBrackets((IASTName) segment);
+                }
             }
         }
     }
