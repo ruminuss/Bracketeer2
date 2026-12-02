@@ -13,6 +13,7 @@ package bracketeer3;
 import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.Status;
 import org.eclipse.swt.widgets.Display;
+import org.eclipse.ui.PlatformUI;
 import org.eclipse.ui.plugin.AbstractUIPlugin;
 import org.osgi.framework.BundleContext;
 
@@ -46,7 +47,10 @@ public class Activator extends AbstractUIPlugin {
     public void start(final BundleContext context) throws Exception {
         super.start(context);
         plugin = this;
-        Display.getDefault().asyncExec(() -> PartListener.getInstance().install());
+        // Skip UI initialisation when no workbench is running (e.g. headless tests)
+        if (PlatformUI.isWorkbenchRunning()) {
+            Display.getDefault().asyncExec(() -> PartListener.getInstance().install());
+        }
     }
 
     /*

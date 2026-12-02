@@ -1,0 +1,8 @@
+Manifest-Version: 1.0
+Bundle-ManifestVersion: 2
+Bundle-Name: Bracketeer3 CDT Tests
+Bundle-SymbolicName: bracketeer3.cdt.tests
+Bundle-Version: 1.0.0.qualifier
+Fragment-Host: bracketeer3.cdt
+Bundle-RequiredExecutionEnvironment: JavaSE-21
+Import-Package: org.junit.jupiter.api;version="5.10.0"
