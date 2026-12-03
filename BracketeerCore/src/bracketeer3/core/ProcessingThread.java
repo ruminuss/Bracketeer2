@@ -69,11 +69,13 @@ public class ProcessingThread implements Runnable, IDocumentListener, IDisposabl
 
             _bracketContainer.markAllToBeDeleted();
             boolean reRun = true;
+            ProcessingTimer.mark("T1", _doc); //$NON-NLS-1$
             try {
                 reRun = !_processor.process(_bracketContainer);
             } catch (final Exception e) {
                 Activator.log(e);
             }
+            ProcessingTimer.mark("T2", _doc); //$NON-NLS-1$
 
             synchronized (_docChangedLock) {
                 if (reRun || _documentChanged) {
@@ -145,6 +147,7 @@ public class ProcessingThread implements Runnable, IDocumentListener, IDisposabl
         // the file
 
         _docIsChanging = false;
+        ProcessingTimer.mark("T0", _doc); //$NON-NLS-1$
         synchronized (_docChangedLock) {
             _documentChanged = true;
             if (_thread == null) {
