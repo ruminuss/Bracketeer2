@@ -69,6 +69,11 @@ public class BracketeerProcessingContainer implements IDisposable, IBracketeerPr
 
             return _object.equals(other);
         }
+
+        @Override
+        public int hashCode() {
+            return _object.hashCode();
+        }
     }
 
     private final IDocument _doc;

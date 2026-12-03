@@ -10,6 +10,8 @@
  *******************************************************************************/
 package bracketeer3.core;
 
+import java.util.Objects;
+
 import org.eclipse.jface.text.IDocument;
 import org.eclipse.jface.text.IRegion;
 import org.eclipse.jface.text.Position;
@@ -55,6 +57,11 @@ public abstract class PaintableObject {
         eq &= equalNulls(_background, other._background);
 
         return eq;
+    }
+
+    @Override
+    public int hashCode() {
+        return Objects.hash(_position, _foreground, _background);
     }
 
     private boolean equalNulls(final Object obj1, final Object obj2) {

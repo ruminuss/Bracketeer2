@@ -84,10 +84,6 @@ public class PaintableHint extends PaintableObject {
         final int startOffset = _position.getOffset() + 1;
         int endOffset = region.getOffset() + region.getLength();
 
-//        // is this the last char in the document?
-//        if( startOffset >= doc.getLength() )
-//            return true;
-
         endOffset = Math.min(endOffset, doc.getLength() - 1);
 
         // is the last char in the line?

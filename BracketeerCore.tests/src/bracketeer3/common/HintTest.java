@@ -20,4 +20,17 @@ public class HintTest {
     void collapsesNewlineAndSurroundingSpaces() {
         assertEquals("a b", new Hint("type", 0, 1, "a\n   b").getTxt());
     }
+
+    @Test
+    void keepsPipeCharacters() {
+        assertEquals("if (a || b)", new Hint("t", 0, 1, "if (a || b)").getTxt());
+    }
+
+    @Test
+    void equalHintsHaveEqualHashCodes() {
+        final Hint a = new Hint("t", 0, 1, "x\n y");
+        final Hint b = new Hint("t", 0, 1, "x y");
+        assertEquals(a, b);
+        assertEquals(a.hashCode(), b.hashCode());
+    }
 }

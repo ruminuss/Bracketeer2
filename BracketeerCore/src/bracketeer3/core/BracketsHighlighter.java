@@ -269,6 +269,7 @@ implements CaretListener, Listener, PaintListener, IDisposable, IPainter, IProce
                     m_hoverEntryPoint = new Point(event.x, event.y);
                 }
             } catch (final IllegalArgumentException e) {
+                // Expected: the mouse is not over a character (e.g. past the end of the line), so there is no offset.
             } catch (final Exception e) {
                 Activator.log(e);
             }
@@ -592,27 +593,6 @@ implements CaretListener, Listener, PaintListener, IDisposable, IPainter, IProce
 
     private void clearHyperlink() {
         if (_mousePointingAtHint != null) {
-            //            GC gc = new GC(_textWidget);
-            //
-            //            try
-            //            {
-            //                IRegion widgetRange = getWidgetRange(_mousePointingAtHint.getPosition().getOffset(),
-            //                                                     _mousePointingAtHint.getPosition().getLength());
-            //                Rectangle rect = _mousePointingAtHint.getWidgetRect(gc, _textWidget,
-            //                                                                    _sourceViewer.getDocument(), widgetRange);
-            //
-            //                _mousePointingAtHint.setUnderline(false);
-            //                if( rect != null )
-            //                    _textWidget.redraw(rect.x, rect.y, rect.width, rect.height, true);
-            //                else
-            //                    _textWidget.redraw();
-            //                _mousePointingAtHint = null;
-            //            }
-            //            finally
-            //            {
-            //                gc.dispose();
-            //            }
-
             // unoptimize... (I'm not sure that the code above, which works, doesn't take more time...)
             _mousePointingAtHint.setUnderline(false);
             _textWidget.redraw();
@@ -938,7 +918,6 @@ implements CaretListener, Listener, PaintListener, IDisposable, IPainter, IProce
         // TODO: optimize? (redraw only the needed sections)
         _textWidget.redraw();
 
-        // drawHighlights();
         return true;
     }
 

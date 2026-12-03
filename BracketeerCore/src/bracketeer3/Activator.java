@@ -10,6 +10,7 @@
  *******************************************************************************/
 package bracketeer3;
 
+import org.eclipse.core.runtime.ILog;
 import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.Platform;
 import org.eclipse.core.runtime.Status;
@@ -130,19 +131,30 @@ public class Activator extends AbstractUIPlugin {
      * @param e
      */
     public static void log(final Throwable e) {
-        getDefault().getLog().log(getStatus(e));
+        pluginLog().log(getStatus(e));
     }
 
     public static void log(final String message) {
-        getDefault().getLog().log(new Status(IStatus.ERROR, PLUGIN_ID, message));
+        pluginLog().log(new Status(IStatus.ERROR, PLUGIN_ID, message));
     }
 
     public static void warn(final String message) {
-        getDefault().getLog().log(new Status(IStatus.WARNING, PLUGIN_ID, message));
+        pluginLog().log(new Status(IStatus.WARNING, PLUGIN_ID, message));
     }
 
     public static void trace(final String message) {
-        getDefault().getLog().log(new Status(IStatus.INFO, PLUGIN_ID, message));
+        pluginLog().log(new Status(IStatus.INFO, PLUGIN_ID, message));
+    }
+
+    /** Test-only: replaces the shared instance (null simulates a stopped bundle). */
+    static void setDefaultForTest(final Activator instance) {
+        plugin = instance;
+    }
+
+    /** The plug-in log, or the bundle's log when the plug-in is already stopped (late calls from other threads). */
+    private static ILog pluginLog() {
+        final Activator instance = plugin;
+        return instance != null ? instance.getLog() : ILog.of(Activator.class);
     }
 
     /**

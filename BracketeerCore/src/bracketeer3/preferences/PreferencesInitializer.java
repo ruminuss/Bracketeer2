@@ -84,7 +84,7 @@ public class PreferencesInitializer extends AbstractPreferenceInitializer {
         }
     }
 
-    private void defualtHighlights(final IPreferenceStore store, final IConfigurationElement element, final String pluginName) {
+    static void defualtHighlights(final IPreferenceStore store, final IConfigurationElement element, final String pluginName) {
         /* the default */
 
         store.setDefault(PreferencesConstants.preferencePath(pluginName) + PreferencesConstants.Highlights.getAttrPath(0, true)
@@ -96,6 +96,9 @@ public class PreferencesInitializer extends AbstractPreferenceInitializer {
 
         store.setDefault(PreferencesConstants.preferencePath(pluginName) + PreferencesConstants.Highlights.getAttrPath(0, false)
                 + PreferencesConstants.Highlights.UseDefault, true);
+
+        store.setDefault(PreferencesConstants.preferencePath(pluginName) + PreferencesConstants.Highlights.getAttrPath(0, false)
+                + PreferencesConstants.Highlights.HighlightTypeAttr, PreferencesConstants.Highlights.HighlightTypeValSolid);
 
         /* the brackets... */
 
