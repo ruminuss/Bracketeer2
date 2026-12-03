@@ -62,8 +62,16 @@ final class JobDocumentProcessing implements IDocumentProcessing, IDocumentListe
         _job = new Job("Bracketeer3 processing") { //$NON-NLS-1$
             @Override
             protected IStatus run(final IProgressMonitor monitor) {
-                runOnce();
+                if (!monitor.isCanceled()) {
+                    runOnce();
+                }
                 return Status.OK_STATUS;
+            }
+
+            @Override
+            protected void canceling() {
+                // forwards cancel() (change or dispose) to a run in flight
+                _processor.requestCancel();
             }
 
             @Override
@@ -108,7 +116,7 @@ final class JobDocumentProcessing implements IDocumentProcessing, IDocumentListe
         }
         _disposed = true;
         _doc.removeDocumentListener(this);
-        // does not wait: a running job finishes on its own and its result is dropped
+        // does not wait: a running job is asked to stop (canceling()), finishes on its own and its result is dropped
         _job.cancel();
         _container.dispose();
     }

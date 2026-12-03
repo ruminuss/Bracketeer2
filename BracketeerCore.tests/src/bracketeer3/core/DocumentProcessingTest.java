@@ -230,6 +230,7 @@ public class DocumentProcessingTest {
 
         assertAll(() -> assertEquals(seen, _rec.count(), "notifications after dispose"), //$NON-NLS-1$
                 () -> assertEquals(0, _guard.errors(), () -> "logged problems: " + _guard.notAllowed()), //$NON-NLS-1$
+                () -> assertTrue(_fake.cancelSeenAfterHold(), "held run was not asked to stop"), //$NON-NLS-1$
                 () -> assertEquals(categories, _doc.getPositionCategories().length, "position categories"), //$NON-NLS-1$
                 () -> assertEquals(updaters, _doc.getPositionUpdaters().length, "position updaters")); //$NON-NLS-1$
     }

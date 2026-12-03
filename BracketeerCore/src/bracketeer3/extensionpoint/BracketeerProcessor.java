@@ -49,6 +49,14 @@ public abstract class BracketeerProcessor implements IDocumentListener {
         return !_cancelProcessing.get();
     }
 
+    /**
+     * Asks a running {@link #process} to stop early (sets {@link #_cancelProcessing}); the run then returns
+     * {@code false}. Safe to call from any thread. A later {@link #process} call starts uncancelled again.
+     */
+    public void requestCancel() {
+        _cancelProcessing.set(true);
+    }
+
     private void postProcess(final IDocument doc, final IBracketeerProcessingContainer container) {
     }
 

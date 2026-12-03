@@ -50,6 +50,7 @@ public class FakeProcessor extends BracketeerProcessor {
     private final List<CountDownLatch> _activeHolds = new ArrayList<>();
     private volatile long _holdTimeoutMs = 10_000;
     private final AtomicInteger _holdTimeouts = new AtomicInteger();
+    private volatile boolean _cancelSeenAfterHold;
 
     public FakeProcessor(final IDocument doc, final Mode mode) {
         super(doc);
@@ -99,6 +100,11 @@ public class FakeProcessor extends BracketeerProcessor {
         return _holdTimeouts.get();
     }
 
+    /** Whether the last held run saw the cancel flag set right after its release. */
+    public boolean cancelSeenAfterHold() {
+        return _cancelSeenAfterHold;
+    }
+
     /** Waits (without pumping the UI) until at least n runs in total were entered. */
     public boolean awaitEntered(final int n, final long ms) throws InterruptedException {
         final long end = System.currentTimeMillis() + ms;
@@ -129,6 +135,7 @@ public class FakeProcessor extends BracketeerProcessor {
         }
         if (hold != null) {
             waitForRelease(hold);
+            _cancelSeenAfterHold = _cancelProcessing.get();
         }
         switch (_mode) {
         case THROW:
