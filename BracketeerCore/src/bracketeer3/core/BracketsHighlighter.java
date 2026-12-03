@@ -531,9 +531,13 @@ implements CaretListener, Listener, PaintListener, IDisposable, IPainter, IProce
                 if (_textWidget != null) {
                     _textWidget.redraw();
                 }
+                final long uNanos = System.nanoTime() - uStart;
                 ProcessingTimer.mark("T3", _doc); //$NON-NLS-1$
-                ProcessingTimer.mark("U", _doc, System.nanoTime() - uStart); //$NON-NLS-1$
+                ProcessingTimer.mark("U", _doc, uNanos); //$NON-NLS-1$
             });
+        } else {
+            // nothing to repaint: the result is still reflected, so T3 is marked here (no U sample)
+            ProcessingTimer.mark("T3", _doc); //$NON-NLS-1$
         }
     }
 
