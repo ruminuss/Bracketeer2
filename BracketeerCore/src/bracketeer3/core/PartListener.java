@@ -56,7 +56,11 @@ public class PartListener implements IWindowListener, IPartListener2 {
         return sInstance;
     }
 
-    /** Idempotent: a second call without an intervening uninstall() is a no-op. Call on the UI thread. */
+    /**
+     * Repeated calls are no-ops. Call on the UI thread.
+     * uninstall() does not undo everything this registers (window listener, source provider listener),
+     * so installing again after uninstall() is not supported.
+     */
     public synchronized void install() {
         if (fInstalled) {
             return;
