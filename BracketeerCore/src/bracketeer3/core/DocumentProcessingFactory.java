@@ -20,6 +20,6 @@ public final class DocumentProcessingFactory {
     }
 
     public static IDocumentProcessing create(final IDocument doc, final BracketeerProcessor processor, final Display display) {
-        return new ThreadDocumentProcessing(doc, processor);
+        return new JobDocumentProcessing(doc, processor, display);
     }
 }

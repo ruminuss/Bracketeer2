@@ -27,7 +27,6 @@ import org.eclipse.jface.text.Position;
 import org.eclipse.swt.widgets.Display;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import bracketeer3.common.BracketsPair;
@@ -114,8 +113,12 @@ public class DocumentProcessingTest {
 
     /** The pairs of the container as "open,close" offsets. */
     private List<String> pairs() {
+        return pairsOf(_p);
+    }
+
+    private static List<String> pairsOf(final IDocumentProcessing p) {
         final List<String> ret = new ArrayList<>();
-        final BracketeerProcessingContainer c = _p.getContainer();
+        final BracketeerProcessingContainer c = p.getContainer();
         if (c == null) {
             return ret;
         }
@@ -142,7 +145,6 @@ public class DocumentProcessingTest {
 
     /** 1 (Core-1) */
     @Test
-    @Tag("old-code-fails")
     void listenerNotifiedOnUiThread() {
         create("(a)", FakeProcessor.Mode.NORMAL); //$NON-NLS-1$
         _p.start();
@@ -156,7 +158,6 @@ public class DocumentProcessingTest {
 
     /** 2 (Core-3) */
     @Test
-    @Tag("old-code-fails")
     void throwingProcessorRunsOnceAndClears() throws BadLocationException {
         create("(a)", FakeProcessor.Mode.NORMAL); //$NON-NLS-1$
         _p.start();
@@ -176,9 +177,9 @@ public class DocumentProcessingTest {
 
     /** 3 (Core-3) */
     @Test
-    @Tag("old-code-fails")
     void selfCancelingProcessorRunsAtMostTwice() {
         create("(a)", FakeProcessor.Mode.SELF_CANCEL); //$NON-NLS-1$
+        _expectedErrors = 1; // the second cancel without a change is a failure, reported once
         _p.start();
         awaitEntered(1);
 
@@ -210,7 +211,6 @@ public class DocumentProcessingTest {
 
     /** 5 (Core-2, Core-5) */
     @Test
-    @Tag("old-code-fails")
     void disposeDuringProcessingIsQuiet() {
         _doc = new Document("(a)"); //$NON-NLS-1$
         final int categories = _doc.getPositionCategories().length;
@@ -274,7 +274,6 @@ public class DocumentProcessingTest {
 
     /** 8a (Core-5) */
     @Test
-    @Tag("old-code-fails")
     void openDisposeFiftyTimesDoesNotLeak() {
         _doc = new Document("(a)"); //$NON-NLS-1$
         final int categories = _doc.getPositionCategories().length;
@@ -294,5 +293,66 @@ public class DocumentProcessingTest {
 
         assertAll(() -> assertEquals(categories, _doc.getPositionCategories().length, "position categories"), //$NON-NLS-1$
                 () -> assertEquals(updaters, _doc.getPositionUpdaters().length, "position updaters")); //$NON-NLS-1$
+    }
+
+    /** Burst: edits closer together than the delay are processed together, not one by one. */
+    @Test
+    void burstOfEditsProcessesOnce() throws BadLocationException {
+        create("(a)", FakeProcessor.Mode.NORMAL); //$NON-NLS-1$
+        _p.start();
+        awaitProcessed("0,2"); //$NON-NLS-1$
+        UiWait.pump(_display, 300);
+
+        final int base = _fake.runs.get();
+        for (int i = 0; i < 20; i++) {
+            _doc.replace(0, 0, "("); //$NON-NLS-1$
+            UiWait.pump(_display, 50);
+        }
+        awaitProcessed("20,22"); //$NON-NLS-1$
+        UiWait.pump(_display, 500);
+
+        final int runs = _fake.runs.get() - base;
+        assertTrue(runs <= 2, "runs for the burst: " + runs); //$NON-NLS-1$
+    }
+
+    /** Two processings of one document must not move each other's positions (Core-5). */
+    @Test
+    void twoProcessingsOnSameDocumentKeepPositionsCorrect() throws BadLocationException {
+        create("x(a)", FakeProcessor.Mode.NORMAL); //$NON-NLS-1$
+        final FakeProcessor fake2 = new FakeProcessor(_doc, FakeProcessor.Mode.NORMAL);
+        final IDocumentProcessing p2 = DocumentProcessingFactory.create(_doc, fake2, _display);
+        final Recorder rec2 = new Recorder();
+        try {
+            p2.addListener(rec2);
+            _p.start();
+            p2.start();
+            awaitProcessed("1,3"); //$NON-NLS-1$
+            await("second processing", () -> List.of("1,3").equals(pairsOf(p2))); //$NON-NLS-1$ //$NON-NLS-2$
+
+            _doc.replace(0, 0, "yy"); //$NON-NLS-1$
+
+            assertEquals(List.of("3,5"), pairsOf(_p), "first container"); //$NON-NLS-1$ //$NON-NLS-2$
+            assertEquals(List.of("3,5"), pairsOf(p2), "second container"); //$NON-NLS-1$ //$NON-NLS-2$
+        } finally {
+            p2.dispose();
+        }
+    }
+
+    /** A processor that keeps failing is reported once, not once per edit (Core-3). */
+    @Test
+    void failureLogsOnceAcrossRepeatedEdits() throws BadLocationException {
+        create("(a)", FakeProcessor.Mode.THROW); //$NON-NLS-1$
+        _expectedErrors = 1;
+        _p.start();
+        awaitEntered(1);
+
+        for (int i = 0; i < 5; i++) {
+            final int base = _fake.runs.get();
+            _doc.replace(_doc.getLength(), 0, "x"); //$NON-NLS-1$
+            awaitEntered(base + 1);
+        }
+        UiWait.pump(_display, 1000);
+
+        assertEquals(1, _guard.errors(), () -> "logged problems: " + _guard.notAllowed()); //$NON-NLS-1$
     }
 }

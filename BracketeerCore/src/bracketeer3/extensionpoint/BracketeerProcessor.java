@@ -39,11 +39,12 @@ public abstract class BracketeerProcessor implements IDocumentListener {
         _cancelProcessing.set(false);
 
         _doc.addDocumentListener(this);
-
-        processDocument(_doc, container);
-        postProcess(_doc, container);
-
-        _doc.removeDocumentListener(this);
+        try {
+            processDocument(_doc, container);
+            postProcess(_doc, container);
+        } finally {
+            _doc.removeDocumentListener(this);
+        }
 
         return !_cancelProcessing.get();
     }

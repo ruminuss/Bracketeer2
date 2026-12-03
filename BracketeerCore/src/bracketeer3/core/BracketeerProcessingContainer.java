@@ -14,6 +14,7 @@ import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 import org.eclipse.core.runtime.Assert;
 import org.eclipse.jface.text.BadLocationException;
@@ -94,13 +95,14 @@ public class BracketeerProcessingContainer implements IDisposable, IBracketeerPr
             _docLock = new Object();
         }
 
-        _positionCategory = "bracketeer3.position"; //$NON-NLS-1$
+        // one category per container: two containers of one document must not move each other's positions
+        _positionCategory = "bracketeer3.position@" + System.identityHashCode(this); //$NON-NLS-1$
 
         _doc.addPositionCategory(_positionCategory);
         _positionUpdater = new DefaultPositionUpdater(_positionCategory);
         _doc.addPositionUpdater(_positionUpdater);
 
-        _listeners = new LinkedList<>();
+        _listeners = new CopyOnWriteArrayList<>();
 
         _updatingListeners = false;
     }
@@ -334,6 +336,46 @@ public class BracketeerProcessingContainer implements IDisposable, IBracketeerPr
         _hintsTouched = false;
 
         _updatingListeners = false;
+    }
+
+    /**
+     * Replaces the content with a processing result and notifies the listeners. UI thread only. Items equal to
+     * existing ones keep the existing objects, so their positions keep following the edits.
+     */
+    public void apply(final ProcessingResult result) {
+        synchronized (_docLock) {
+            markAllToBeDeleted();
+            for (final BracketsPair pair : result.pairs()) {
+                try {
+                    add(pair);
+                } catch (final BadLocationException e) {
+                    skipped(e);
+                }
+            }
+            for (final SingleBracket bracket : result.singles()) {
+                try {
+                    add(bracket);
+                } catch (final BadLocationException e) {
+                    skipped(e);
+                }
+            }
+            for (final Hint hint : result.hints()) {
+                try {
+                    add(hint);
+                } catch (final BadLocationException e) {
+                    skipped(e);
+                }
+            }
+            deleteAllMarked();
+        }
+        updateComplete();
+    }
+
+    private static void skipped(final BadLocationException e) {
+        // the result is for the current text, so this does not happen; an item outside the text is just left out
+        if (Activator.DEBUG) {
+            Activator.trace("item outside the document skipped: " + e.getMessage()); //$NON-NLS-1$
+        }
     }
 
     public boolean isUpdatingListeners() {

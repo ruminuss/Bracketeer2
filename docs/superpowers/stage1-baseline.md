@@ -11,14 +11,14 @@
 
 | 번호 | 테스트 | 옛 코드 | 새 코드 | 관련 결함 |
 | --- | --- | --- | --- | --- |
-| 1 | `listenerNotifiedOnUiThread` | 실패 — `notified on ProcessingThread ==> expected: <Thread[#3,main,5,main]> but was: <Thread[#135,ProcessingThread,5,]>` | | Core-1 |
-| 2 | `throwingProcessorRunsOnceAndClears` | 실패 — `runs after the edit ==> expected: <1> but was: <8>` (2초 동안 8번 재실행, 처리 예외 로그도 8건) | | Core-3 |
-| 3 | `selfCancelingProcessorRunsAtMostTwice` | 실패 — `runs without any edit: 9 ==> expected: <true> but was: <false>` (실행마다 8~9회) | | Core-3 |
-| 4 | `editDuringProcessingRerunsOnce` | 통과 | | (세대 번호) |
-| 5 | `disposeDuringProcessingIsQuiet` | 실패 — `notifications after dispose ==> expected: <0> but was: <1>`, `position categories ==> expected: <1> but was: <2>`, `position updaters ==> expected: <1> but was: <2>` | | Core-2, Core-5 |
-| 6 | `pairsFollowEditsBetweenRuns` | 통과 | | (체감 동일성) |
-| 7 | `noEmptyStateDuringUnrelatedEdits` | 통과 | | (체감 동일성) |
-| 8a | `openDisposeFiftyTimesDoesNotLeak` | 실패 — `position categories ==> expected: <1> but was: <2>`, `position updaters ==> expected: <1> but was: <51>` | | Core-5 |
+| 1 | `listenerNotifiedOnUiThread` | 실패 — `notified on ProcessingThread ==> expected: <Thread[#3,main,5,main]> but was: <Thread[#135,ProcessingThread,5,]>` | 통과 | Core-1 |
+| 2 | `throwingProcessorRunsOnceAndClears` | 실패 — `runs after the edit ==> expected: <1> but was: <8>` (2초 동안 8번 재실행, 처리 예외 로그도 8건) | 통과 | Core-3 |
+| 3 | `selfCancelingProcessorRunsAtMostTwice` | 실패 — `runs without any edit: 9 ==> expected: <true> but was: <false>` (실행마다 8~9회) | 통과 (두 번째 취소는 실패로 처리해 로그 1건을 기대하도록 테스트를 맞춤) | Core-3 |
+| 4 | `editDuringProcessingRerunsOnce` | 통과 | 통과 | (세대 번호) |
+| 5 | `disposeDuringProcessingIsQuiet` | 실패 — `notifications after dispose ==> expected: <0> but was: <1>`, `position categories ==> expected: <1> but was: <2>`, `position updaters ==> expected: <1> but was: <2>` | 통과 | Core-2, Core-5 |
+| 6 | `pairsFollowEditsBetweenRuns` | 통과 | 통과 | (체감 동일성) |
+| 7 | `noEmptyStateDuringUnrelatedEdits` | 통과 | 통과 | (체감 동일성) |
+| 8a | `openDisposeFiftyTimesDoesNotLeak` | 실패 — `position categories ==> expected: <1> but was: <2>`, `position updaters ==> expected: <1> but was: <51>` | 통과 | Core-5 |
 | 8b | `markerCountEqualsUnmatchedAfterFiftyUpdates` | 실패 — `expected: <1> but was: <50>` | | Core-9 |
 | 8b | `disposeRemovesAnnotations` | 실패 — `after dispose ==> expected: <0> but was: <1>` | | Core-9 |
 
