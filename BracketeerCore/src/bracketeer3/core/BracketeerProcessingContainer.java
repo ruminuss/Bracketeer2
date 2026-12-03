@@ -11,12 +11,12 @@
 package bracketeer3.core;
 
 import java.util.ArrayList;
-import java.util.Iterator;
+import java.util.HashMap;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 
-import org.eclipse.core.runtime.Assert;
 import org.eclipse.jface.text.BadLocationException;
 import org.eclipse.jface.text.BadPositionCategoryException;
 import org.eclipse.jface.text.DefaultPositionUpdater;
@@ -76,6 +76,57 @@ public class BracketeerProcessingContainer implements IDisposable, IBracketeerPr
         }
     }
 
+    /*
+     * The value of an item as a hash key: equal keys exactly when the items are equal(). The items' own hashCode() is
+     * no use as a key: jface Position.hashCode() keeps only the low 8 bits of the offset (so the 10,000 brackets of a
+     * large file share 256 hash values) and changes when a position is deleted.
+     */
+    private record BracketKey(int offset, int length, boolean opening) {
+        static BracketKey of(final SingleBracket bracket) {
+            final Position p = bracket.getPositionRaw();
+            return new BracketKey(p.offset, p.length, bracket.isOpening());
+        }
+    }
+
+    private record PairKey(BracketKey opening, BracketKey closing) {
+        static PairKey of(final BracketsPair pair) {
+            final List<SingleBracket> brackets = pair.getBrackets();
+            return new PairKey(BracketKey.of(brackets.get(0)), BracketKey.of(brackets.get(1)));
+        }
+    }
+
+    private record HintKey(String txt, String type, int originOffset, int originLength, int hintOffset, int hintLength) {
+        static HintKey of(final Hint hint) {
+            final Position o = hint.getOriginPositionRaw();
+            final Position h = hint.getHintPositionRaw();
+            return new HintKey(hint.getTxt(), hint.getType(), o.offset, o.length, h.offset, h.length);
+        }
+    }
+
+    /**
+     * The items by value, for matching the items of a result with the existing ones in constant time. Built from the
+     * lists, so only valid while no edit moves a position: within one {@link #apply} (UI thread, which also does the
+     * edits) or one {@link #add} call.
+     */
+    private final class Index {
+        final Map<PairKey, ObjectContainer<BracketsPair>> pairs = new HashMap<>();
+        final Map<BracketKey, ObjectContainer<SingleBracket>> singles = new HashMap<>();
+        final Map<HintKey, ObjectContainer<Hint>> hints = new HashMap<>();
+
+        Index() {
+            // the first of equal items wins, as with the linear search this replaces
+            for (final ObjectContainer<BracketsPair> c : _bracketsPairList) {
+                pairs.putIfAbsent(PairKey.of(c.getObject()), c);
+            }
+            for (final ObjectContainer<SingleBracket> c : _singleBrackets) {
+                singles.putIfAbsent(BracketKey.of(c.getObject()), c);
+            }
+            for (final ObjectContainer<Hint> c : _hints) {
+                hints.putIfAbsent(HintKey.of(c.getObject()), c);
+            }
+        }
+    }
+
     private final IDocument _doc;
 
     private final List<ObjectContainer<SingleBracket>> _singleBrackets;
@@ -92,8 +143,8 @@ public class BracketeerProcessingContainer implements IDisposable, IBracketeerPr
 
     public BracketeerProcessingContainer(final IDocument doc) {
         _singleBrackets = new ArrayList<>();
-        _bracketsPairList = new LinkedList<>();
-        _hints = new LinkedList<>();
+        _bracketsPairList = new ArrayList<>();
+        _hints = new ArrayList<>();
 
         _doc = doc;
 
@@ -258,48 +309,34 @@ public class BracketeerProcessingContainer implements IDisposable, IBracketeerPr
         }
     }
 
+    /** Removes the marked items and their positions; linear (removeIf, not one remove per item). */
     private void deleteAllMarked() {
-        {
-            final Iterator<ObjectContainer<BracketsPair>> it = _bracketsPairList.iterator();
-            while (it.hasNext()) {
-                final ObjectContainer<BracketsPair> objCont = it.next();
-
-                if (objCont.isToDelete()) {
-                    _bracketsPairsTouched = true;
-                    for (final SingleBracket bracket : objCont.getObject().getBrackets()) {
-                        delete(bracket.getPositionRaw());
-                    }
-                    it.remove();
-                }
+        _bracketsPairsTouched |= _bracketsPairList.removeIf(objCont -> {
+            if (!objCont.isToDelete()) {
+                return false;
             }
-        }
-
-        {
-            final Iterator<ObjectContainer<SingleBracket>> it = _singleBrackets.iterator();
-            while (it.hasNext()) {
-                final ObjectContainer<SingleBracket> objCont = it.next();
-
-                if (objCont.isToDelete()) {
-                    _singleBracketsTouched = true;
-                    delete(objCont.getObject().getPositionRaw());
-                    it.remove();
-                }
+            for (final SingleBracket bracket : objCont.getObject().getBrackets()) {
+                delete(bracket.getPositionRaw());
             }
-        }
+            return true;
+        });
 
-        {
-            final Iterator<ObjectContainer<Hint>> it = _hints.iterator();
-            while (it.hasNext()) {
-                final ObjectContainer<Hint> objCont = it.next();
-
-                if (objCont.isToDelete()) {
-                    _hintsTouched = true;
-                    delete(objCont.getObject().getOriginPositionRaw());
-                    delete(objCont.getObject().getHintPositionRaw());
-                    it.remove();
-                }
+        _singleBracketsTouched |= _singleBrackets.removeIf(objCont -> {
+            if (!objCont.isToDelete()) {
+                return false;
             }
-        }
+            delete(objCont.getObject().getPositionRaw());
+            return true;
+        });
+
+        _hintsTouched |= _hints.removeIf(objCont -> {
+            if (!objCont.isToDelete()) {
+                return false;
+            }
+            delete(objCont.getObject().getOriginPositionRaw());
+            delete(objCont.getObject().getHintPositionRaw());
+            return true;
+        });
         if (Activator.DEBUG) {
             try {
                 Activator.trace("Positions tracked = " + _doc.getPositions(_positionCategory).length); //$NON-NLS-1$
@@ -327,24 +364,25 @@ public class BracketeerProcessingContainer implements IDisposable, IBracketeerPr
      * existing ones keep the existing objects, so their positions keep following the edits.
      */
     public void apply(final ProcessingResult result) {
+        final Index index = new Index();
         markAllToBeDeleted();
         for (final BracketsPair pair : result.pairs()) {
             try {
-                add(pair);
+                add(pair, index);
             } catch (final BadLocationException e) {
                 skipped(e);
             }
         }
         for (final SingleBracket bracket : result.singles()) {
             try {
-                add(bracket);
+                add(bracket, index);
             } catch (final BadLocationException e) {
                 skipped(e);
             }
         }
         for (final Hint hint : result.hints()) {
             try {
-                add(hint);
+                add(hint, index);
             } catch (final BadLocationException e) {
                 skipped(e);
             }
@@ -360,68 +398,100 @@ public class BracketeerProcessingContainer implements IDisposable, IBracketeerPr
         }
     }
 
+    /** Not used by the plug-in (results go through {@link #apply}); kept for the interface. UI thread only. */
     @Override
     public void add(final BracketsPair pair) throws BadLocationException {
-        final ObjectContainer<BracketsPair> existing = findExistingObj(_bracketsPairList, pair);
+        add(pair, new Index());
+        deleteAllMarked();
+    }
 
+    /** See {@link #add(BracketsPair)}. */
+    @Override
+    public void add(final SingleBracket bracket) throws BadLocationException {
+        add(bracket, new Index());
+        deleteAllMarked();
+    }
+
+    /** See {@link #add(BracketsPair)}. */
+    @Override
+    public void add(final Hint hint) throws BadLocationException {
+        add(hint, new Index());
+        deleteAllMarked();
+    }
+
+    /*
+     * An item equal to an existing one keeps the existing one (unmarks it). An existing equal item whose position was
+     * deleted by an edit is replaced: it stays marked and goes in deleteAllMarked.
+     */
+
+    private void add(final BracketsPair pair, final Index index) throws BadLocationException {
+        final PairKey key = PairKey.of(pair);
+        final ObjectContainer<BracketsPair> existing = index.pairs.get(key);
         if (existing != null) {
-            if (existing.equals(pair) && !existing.getObject().hasDeletedPosition()) {
+            if (!existing.getObject().hasDeletedPosition()) {
                 existing.setToDelete(false);
                 return;
-            } else {
-                deletePair(existing);
             }
+            existing.setToDelete(true);
+        }
+        for (final SingleBracket br : pair.getBrackets()) {
+            checkInDocument(br.getPositionRaw());
         }
 
         _bracketsPairsTouched = true;
-
         final ObjectContainer<BracketsPair> pairContainer = new ObjectContainer<>(pair);
-
         _bracketsPairList.add(pairContainer);
+        index.pairs.put(key, pairContainer);
         for (final SingleBracket br : pair.getBrackets()) {
             addPosition(br.getPosition());
         }
     }
 
-    @Override
-    public void add(final SingleBracket bracket) throws BadLocationException {
-        final ObjectContainer<SingleBracket> existing = findExistingObj(_singleBrackets, bracket);
-
+    private void add(final SingleBracket bracket, final Index index) throws BadLocationException {
+        final BracketKey key = BracketKey.of(bracket);
+        final ObjectContainer<SingleBracket> existing = index.singles.get(key);
         if (existing != null) {
-            if (existing.equals(bracket) && existing.getObject().getPosition() != null) {
+            if (existing.getObject().getPosition() != null) {
                 existing.setToDelete(false);
                 return;
-            } else {
-                deleteSingle(existing);
             }
+            existing.setToDelete(true);
         }
+        checkInDocument(bracket.getPositionRaw());
 
         _singleBracketsTouched = true;
-
-        _singleBrackets.add(new ObjectContainer<>(bracket));
-
+        final ObjectContainer<SingleBracket> bracketContainer = new ObjectContainer<>(bracket);
+        _singleBrackets.add(bracketContainer);
+        index.singles.put(key, bracketContainer);
         addPosition(bracket.getPosition());
     }
 
-    @Override
-    public void add(final Hint hint) throws BadLocationException {
-        final ObjectContainer<Hint> existing = findExistingObj(_hints, hint);
-
+    private void add(final Hint hint, final Index index) throws BadLocationException {
+        final HintKey key = HintKey.of(hint);
+        final ObjectContainer<Hint> existing = index.hints.get(key);
         if (existing != null) {
-            if (existing.equals(hint) && !existing.getObject().hasDeletedPosition()) {
+            if (!existing.getObject().hasDeletedPosition()) {
                 existing.setToDelete(false);
                 return;
-            } else {
-                deleteHint(existing);
             }
+            existing.setToDelete(true);
         }
+        checkInDocument(hint.getHintPositionRaw());
+        checkInDocument(hint.getOriginPositionRaw());
 
         _hintsTouched = true;
-
-        _hints.add(new ObjectContainer<>(hint));
-
+        final ObjectContainer<Hint> hintContainer = new ObjectContainer<>(hint);
+        _hints.add(hintContainer);
+        index.hints.put(key, hintContainer);
         addPosition(hint.getHintPositionRaw());
         addPosition(hint.getOriginPositionRaw());
+    }
+
+    /** Fails before anything is added, so an item outside the text is left out whole (not with half its positions). */
+    private void checkInDocument(final Position p) throws BadLocationException {
+        if (p.offset < 0 || p.length < 0 || p.offset + p.length > _doc.getLength()) {
+            throw new BadLocationException(p.toString());
+        }
     }
 
     private void addPosition(final Position position) throws BadLocationException {
@@ -432,50 +502,19 @@ public class BracketeerProcessingContainer implements IDisposable, IBracketeerPr
         } catch (final BadPositionCategoryException e) {
             Activator.log(e);
         }
-
-    }
-
-    private static <T> ObjectContainer<T> findExistingObj(final List<ObjectContainer<T>> objList, final T obj) {
-        for (final ObjectContainer<T> objCont : objList) {
-            if (objCont.equals(obj)) {
-                return objCont;
-            }
-        }
-        return null;
     }
 
     private void delete(final Position position) {
+        if (position.isDeleted) {
+            // the position updater deleted it and already took it out of the document; looking for it would scan
+            // every position of the category
+            return;
+        }
         try {
             _doc.removePosition(_positionCategory, position);
         } catch (final BadPositionCategoryException e) {
             Activator.log(e);
         }
-    }
-
-    private void deletePair(final ObjectContainer<BracketsPair> objCont) {
-        final boolean found = _bracketsPairList.remove(objCont);
-        Assert.isTrue(found);
-
-        for (final SingleBracket bracket : objCont.getObject().getBrackets()) {
-            delete(bracket.getPositionRaw());
-        }
-    }
-
-    private void deleteSingle(final ObjectContainer<SingleBracket> objCont) {
-        final boolean found = _singleBrackets.remove(objCont);
-        Assert.isTrue(found);
-
-        final SingleBracket bracket = objCont.getObject();
-        delete(bracket.getPositionRaw());
-    }
-
-    private void deleteHint(final ObjectContainer<Hint> objCont) {
-        final boolean found = _hints.remove(objCont);
-        Assert.isTrue(found);
-
-        final Hint hint = objCont.getObject();
-        delete(hint.getOriginPositionRaw());
-        delete(hint.getHintPositionRaw());
     }
 
     /*
