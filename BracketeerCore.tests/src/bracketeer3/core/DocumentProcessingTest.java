@@ -255,14 +255,18 @@ public class DocumentProcessingTest {
         create("(a)", FakeProcessor.Mode.NORMAL); //$NON-NLS-1$
         _p.start();
         awaitProcessed("0,2"); //$NON-NLS-1$
+        final int before = _rec.count();
 
         for (int i = 0; i < 10; i++) {
             final int base = _fake.runs.get();
             _doc.replace(_doc.getLength(), 0, "x"); //$NON-NLS-1$
             awaitEntered(base + 1);
+            assertEquals(List.of("0,2"), pairs(), "container during run after edit " + i); //$NON-NLS-1$ //$NON-NLS-2$
         }
         UiWait.pump(_display, 1000);
 
+        assertTrue(_rec.count() > before, "no notification after the edits"); //$NON-NLS-1$
+        assertEquals(List.of("0,2"), _rec.last(), "last state"); //$NON-NLS-1$
         for (final List<String> state : _rec.states) {
             assertFalse(state.isEmpty(), "empty state shown, states: " + _rec.states); //$NON-NLS-1$
         }
