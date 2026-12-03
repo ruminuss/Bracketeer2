@@ -40,6 +40,13 @@ class ProcessingTimerTest {
     }
 
     @Test
+    void malformedPathDisablesInsteadOfThrowing() {
+        System.setProperty(PROP, "bad\u0000path"); //$NON-NLS-1$
+        ProcessingTimer.resetForTest();
+        assertFalse(ProcessingTimer.enabled());
+    }
+
+    @Test
     void enabledRecordsOneCsvLinePerMark() throws Exception {
         final Path csv = Files.createTempFile("timing", ".csv"); //$NON-NLS-1$ //$NON-NLS-2$
         try {

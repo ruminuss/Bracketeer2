@@ -13,12 +13,15 @@ package bracketeer3.core;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardOpenOption;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+
+import bracketeer3.Activator;
 
 /**
  * Opt-in timing recorder for measuring the processing pipeline. Active only when the system property
@@ -32,13 +35,30 @@ final class ProcessingTimer {
 
     private static volatile Path _file = readProperty();
     private static ExecutorService _writer;
+    private static volatile boolean _writeFailureReported;
 
     private ProcessingTimer() {
     }
 
     private static Path readProperty() {
         final String p = System.getProperty(PROPERTY);
-        return (p == null || p.isEmpty()) ? null : Paths.get(p);
+        if (p == null || p.isEmpty()) {
+            return null;
+        }
+        try {
+            return Paths.get(p);
+        } catch (final InvalidPathException e) {
+            warnOnce("Invalid -D" + PROPERTY + " value, timing disabled: " + p); //$NON-NLS-1$ //$NON-NLS-2$
+            return null;
+        }
+    }
+
+    private static void warnOnce(final String message) {
+        try {
+            Activator.warn(message);
+        } catch (final Throwable t) {
+            // never let diagnostics break the editor
+        }
     }
 
     static boolean enabled() {
@@ -60,7 +80,10 @@ final class ProcessingTimer {
             try {
                 Files.write(file, line.getBytes(StandardCharsets.UTF_8), StandardOpenOption.CREATE, StandardOpenOption.APPEND);
             } catch (final IOException e) {
-                // timing is best effort
+                if (!_writeFailureReported) {
+                    _writeFailureReported = true;
+                    warnOnce("Cannot write timing file " + file + ": " + e); //$NON-NLS-1$ //$NON-NLS-2$
+                }
             }
         });
     }
@@ -93,6 +116,7 @@ final class ProcessingTimer {
         } catch (final Exception e) {
             // ignore
         }
+        _writeFailureReported = false;
         _file = readProperty();
     }
 }
