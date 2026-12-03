@@ -296,7 +296,9 @@ public class PartListener implements IWindowListener, IPartListener2 {
         }
 
         final BracketsHighlighter bracketsHighlighter = new BracketsHighlighter();
-        bracketsHighlighter.Init(processor.getProcessor(), part, doc, textViewer, processor.getConfiguration());
+        if (!bracketsHighlighter.Init(processor.getProcessor(), part, doc, textViewer, processor.getConfiguration())) {
+            return; // not a viewer that can be highlighted; Init logged why
+        }
         synchronized (_activeMap) {
             _activeMap.put(part, bracketsHighlighter);
 

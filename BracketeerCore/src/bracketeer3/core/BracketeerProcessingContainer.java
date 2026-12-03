@@ -22,7 +22,6 @@ import org.eclipse.jface.text.BadPositionCategoryException;
 import org.eclipse.jface.text.DefaultPositionUpdater;
 import org.eclipse.jface.text.IDocument;
 import org.eclipse.jface.text.IPositionUpdater;
-import org.eclipse.jface.text.ISynchronizable;
 import org.eclipse.jface.text.Position;
 import org.eclipse.ui.services.IDisposable;
 
@@ -32,6 +31,11 @@ import bracketeer3.common.Hint;
 import bracketeer3.common.IBracketeerProcessingContainer;
 import bracketeer3.common.SingleBracket;
 
+/**
+ * The brackets, pairs and hints of one document, as last applied from a {@link ProcessingResult}. UI thread only: the
+ * processing fills a {@link ProcessingResult} in the background and {@link #apply(ProcessingResult)} copies it in on the
+ * UI thread, where the highlighter also reads it, so it takes no locks.
+ */
 public class BracketeerProcessingContainer implements IDisposable, IBracketeerProcessingContainer {
     private class ObjectContainer<T> {
         private final T _object;
@@ -68,7 +72,6 @@ public class BracketeerProcessingContainer implements IDisposable, IBracketeerPr
     }
 
     private final IDocument _doc;
-    private Object _docLock;
 
     private final List<ObjectContainer<SingleBracket>> _singleBrackets;
     private final List<ObjectContainer<BracketsPair>> _bracketsPairList;
@@ -81,7 +84,6 @@ public class BracketeerProcessingContainer implements IDisposable, IBracketeerPr
     private boolean _bracketsPairsTouched;
     private boolean _singleBracketsTouched;
     private boolean _hintsTouched;
-    private boolean _updatingListeners;
 
     public BracketeerProcessingContainer(final IDocument doc) {
         _singleBrackets = new ArrayList<>();
@@ -89,11 +91,6 @@ public class BracketeerProcessingContainer implements IDisposable, IBracketeerPr
         _hints = new LinkedList<>();
 
         _doc = doc;
-        if (_doc instanceof ISynchronizable) {
-            _docLock = ((ISynchronizable) _doc).getLockObject();
-        } else {
-            _docLock = new Object();
-        }
 
         // one category per container: two containers of one document must not move each other's positions
         _positionCategory = "bracketeer3.position@" + System.identityHashCode(this); //$NON-NLS-1$
@@ -103,8 +100,6 @@ public class BracketeerProcessingContainer implements IDisposable, IBracketeerPr
         _doc.addPositionUpdater(_positionUpdater);
 
         _listeners = new CopyOnWriteArrayList<>();
-
-        _updatingListeners = false;
     }
 
     @Override
@@ -130,24 +125,22 @@ public class BracketeerProcessingContainer implements IDisposable, IBracketeerPr
     @Override
     public BracketsPair getMatchingPair(final int openOffset, final int closeOffset) {
 
-        synchronized (_docLock) {
-            for (final ObjectContainer<BracketsPair> objCont : _bracketsPairList) {
-                if (objCont.isToDelete()) {
-                    continue;
+        for (final ObjectContainer<BracketsPair> objCont : _bracketsPairList) {
+            if (objCont.isToDelete()) {
+                continue;
+            }
+
+            final BracketsPair pair = objCont.getObject();
+            final Position openPos = pair.getOpeningBracket().getPosition();
+            if (openPos != null && openPos.getOffset() == openOffset) {
+                final Position closePos = pair.getClosingBracket().getPosition();
+                if (closePos != null && closePos.getOffset() == closeOffset) {
+                    return pair;
                 }
 
-                final BracketsPair pair = objCont.getObject();
-                final Position openPos = pair.getOpeningBracket().getPosition();
-                if (openPos != null && openPos.getOffset() == openOffset) {
-                    final Position closePos = pair.getClosingBracket().getPosition();
-                    if (closePos != null && closePos.getOffset() == closeOffset) {
-                        return pair;
-                    }
-
-                    Activator.log(String.format("[%1$d,%2$d] paritally found - %3$s", //$NON-NLS-1$
-                            openOffset, closeOffset, pair.toString()));
-                    return null;
-                }
+                Activator.log(String.format("[%1$d,%2$d] paritally found - %3$s", //$NON-NLS-1$
+                        openOffset, closeOffset, pair.toString()));
+                return null;
             }
         }
 
@@ -157,20 +150,21 @@ public class BracketeerProcessingContainer implements IDisposable, IBracketeerPr
     public List<BracketsPair> getPairsSurrounding(final int offset) {
         final List<BracketsPair> retVal = new LinkedList<>();
 
-        synchronized (_docLock) {
-            for (final ObjectContainer<BracketsPair> objCont : _bracketsPairList) {
-                final BracketsPair pair = objCont.getObject();
+        for (final ObjectContainer<BracketsPair> objCont : _bracketsPairList) {
+            if (objCont.isToDelete()) {
+                continue;
+            }
+            final BracketsPair pair = objCont.getObject();
 
-                final Position opBrPos = pair.getOpeningBracket().getPosition();
-                final Position clBrPos = pair.getClosingBracket().getPosition();
-                if (opBrPos == null || clBrPos == null) {
-                    continue;
-                }
+            final Position opBrPos = pair.getOpeningBracket().getPosition();
+            final Position clBrPos = pair.getClosingBracket().getPosition();
+            if (opBrPos == null || clBrPos == null) {
+                continue;
+            }
 
-                if (opBrPos.offset <= offset && clBrPos.offset > offset) {
-                    if (!retVal.contains(pair)) {
-                        retVal.add(pair);
-                    }
+            if (opBrPos.offset <= offset && clBrPos.offset > offset) {
+                if (!retVal.contains(pair)) {
+                    retVal.add(pair);
                 }
             }
         }
@@ -180,16 +174,17 @@ public class BracketeerProcessingContainer implements IDisposable, IBracketeerPr
     public List<BracketsPair> getMatchingPairs(final int startOffset, final int length) {
         final List<BracketsPair> retVal = new LinkedList<>();
 
-        synchronized (_docLock) {
-            for (final ObjectContainer<BracketsPair> objCont : _bracketsPairList) {
-                final BracketsPair pair = objCont.getObject();
+        for (final ObjectContainer<BracketsPair> objCont : _bracketsPairList) {
+            if (objCont.isToDelete()) {
+                continue;
+            }
+            final BracketsPair pair = objCont.getObject();
 
-                for (final SingleBracket br : pair.getBrackets()) {
-                    final Position pos = br.getPosition();
-                    if (pos != null && pos.overlapsWith(startOffset, length) && !retVal.contains(pair)) {
-                        retVal.add(pair);
-                        break;
-                    }
+            for (final SingleBracket br : pair.getBrackets()) {
+                final Position pos = br.getPosition();
+                if (pos != null && pos.overlapsWith(startOffset, length) && !retVal.contains(pair)) {
+                    retVal.add(pair);
+                    break;
                 }
             }
         }
@@ -198,27 +193,23 @@ public class BracketeerProcessingContainer implements IDisposable, IBracketeerPr
 
     public List<SingleBracket> getSingleBrackets() {
         final List<SingleBracket> ret = new LinkedList<>();
-        synchronized (_docLock) {
-            for (final ObjectContainer<SingleBracket> objCont : _singleBrackets) {
-                final SingleBracket br = objCont.getObject();
+        for (final ObjectContainer<SingleBracket> objCont : _singleBrackets) {
+            final SingleBracket br = objCont.getObject();
 
-                if (br.getPosition() != null) {
-                    ret.add(br);
-                }
+            if (br.getPosition() != null) {
+                ret.add(br);
             }
         }
         return ret;
     }
 
     public Hint getHint(final int startOffset) {
-        synchronized (_docLock) {
-            for (final ObjectContainer<Hint> objCont : _hints) {
-                final Hint hint = objCont.getObject();
+        for (final ObjectContainer<Hint> objCont : _hints) {
+            final Hint hint = objCont.getObject();
 
-                final Position pos = hint.getHintPosition();
-                if (pos != null && pos.overlapsWith(startOffset, 1)) {
-                    return hint;
-                }
+            final Position pos = hint.getHintPosition();
+            if (pos != null && pos.overlapsWith(startOffset, 1)) {
+                return hint;
             }
         }
         return null;
@@ -227,13 +218,11 @@ public class BracketeerProcessingContainer implements IDisposable, IBracketeerPr
     @Override
     public List<Hint> getHints() {
         final List<Hint> ret = new LinkedList<>();
-        synchronized (_docLock) {
-            for (final ObjectContainer<Hint> objCont : _hints) {
-                final Hint hint = objCont.getObject();
+        for (final ObjectContainer<Hint> objCont : _hints) {
+            final Hint hint = objCont.getObject();
 
-                if (!hint.hasDeletedPosition()) {
-                    ret.add(hint);
-                }
+            if (!hint.hasDeletedPosition()) {
+                ret.add(hint);
             }
         }
         return ret;
@@ -241,74 +230,68 @@ public class BracketeerProcessingContainer implements IDisposable, IBracketeerPr
 
     public List<BracketsPair> getBracketPairs() {
         final List<BracketsPair> ret = new LinkedList<>();
-        synchronized (_docLock) {
-            for (final ObjectContainer<BracketsPair> objCont : _bracketsPairList) {
-                final BracketsPair pair = objCont.getObject();
-                if (!pair.hasDeletedPosition()) {
-                    ret.add(pair);
-                }
+        for (final ObjectContainer<BracketsPair> objCont : _bracketsPairList) {
+            final BracketsPair pair = objCont.getObject();
+            if (!pair.hasDeletedPosition()) {
+                ret.add(pair);
             }
         }
         return ret;
     }
 
-    public void markAllToBeDeleted() {
-        synchronized (_docLock) {
-            for (final ObjectContainer<BracketsPair> objCont : _bracketsPairList) {
-                objCont.setToDelete(true);
-            }
+    private void markAllToBeDeleted() {
+        for (final ObjectContainer<BracketsPair> objCont : _bracketsPairList) {
+            objCont.setToDelete(true);
+        }
 
-            for (final ObjectContainer<SingleBracket> objCont : _singleBrackets) {
-                objCont.setToDelete(true);
-            }
+        for (final ObjectContainer<SingleBracket> objCont : _singleBrackets) {
+            objCont.setToDelete(true);
+        }
 
-            for (final ObjectContainer<Hint> objCont : _hints) {
-                objCont.setToDelete(true);
-            }
+        for (final ObjectContainer<Hint> objCont : _hints) {
+            objCont.setToDelete(true);
         }
     }
 
-    public void deleteAllMarked() {
-        synchronized (_docLock) {
-            {
-                final Iterator<ObjectContainer<BracketsPair>> it = _bracketsPairList.iterator();
-                while (it.hasNext()) {
-                    final ObjectContainer<BracketsPair> objCont = it.next();
+    private void deleteAllMarked() {
+        {
+            final Iterator<ObjectContainer<BracketsPair>> it = _bracketsPairList.iterator();
+            while (it.hasNext()) {
+                final ObjectContainer<BracketsPair> objCont = it.next();
 
-                    if (objCont.isToDelete()) {
-                        _bracketsPairsTouched = true;
-                        for (final SingleBracket bracket : objCont.getObject().getBrackets()) {
-                            delete(bracket.getPositionRaw());
-                        }
-                        it.remove();
+                if (objCont.isToDelete()) {
+                    _bracketsPairsTouched = true;
+                    for (final SingleBracket bracket : objCont.getObject().getBrackets()) {
+                        delete(bracket.getPositionRaw());
                     }
+                    it.remove();
                 }
             }
+        }
 
-            {
-                final Iterator<ObjectContainer<SingleBracket>> it = _singleBrackets.iterator();
-                while (it.hasNext()) {
-                    final ObjectContainer<SingleBracket> objCont = it.next();
+        {
+            final Iterator<ObjectContainer<SingleBracket>> it = _singleBrackets.iterator();
+            while (it.hasNext()) {
+                final ObjectContainer<SingleBracket> objCont = it.next();
 
-                    if (objCont.isToDelete()) {
-                        _singleBracketsTouched = true;
-                        delete(objCont.getObject().getPositionRaw());
-                        it.remove();
-                    }
+                if (objCont.isToDelete()) {
+                    _singleBracketsTouched = true;
+                    delete(objCont.getObject().getPositionRaw());
+                    it.remove();
                 }
             }
+        }
 
-            {
-                final Iterator<ObjectContainer<Hint>> it = _hints.iterator();
-                while (it.hasNext()) {
-                    final ObjectContainer<Hint> objCont = it.next();
+        {
+            final Iterator<ObjectContainer<Hint>> it = _hints.iterator();
+            while (it.hasNext()) {
+                final ObjectContainer<Hint> objCont = it.next();
 
-                    if (objCont.isToDelete()) {
-                        _hintsTouched = true;
-                        delete(objCont.getObject().getOriginPositionRaw());
-                        delete(objCont.getObject().getHintPositionRaw());
-                        it.remove();
-                    }
+                if (objCont.isToDelete()) {
+                    _hintsTouched = true;
+                    delete(objCont.getObject().getOriginPositionRaw());
+                    delete(objCont.getObject().getHintPositionRaw());
+                    it.remove();
                 }
             }
         }
@@ -324,9 +307,7 @@ public class BracketeerProcessingContainer implements IDisposable, IBracketeerPr
         }
     }
 
-    public void updateComplete() {
-        _updatingListeners = true;
-
+    private void updateComplete() {
         for (final IProcessingContainerListener listener : _listeners) {
             listener.containerUpdated(_bracketsPairsTouched, _singleBracketsTouched, _hintsTouched);
         }
@@ -334,8 +315,6 @@ public class BracketeerProcessingContainer implements IDisposable, IBracketeerPr
         _bracketsPairsTouched = false;
         _singleBracketsTouched = false;
         _hintsTouched = false;
-
-        _updatingListeners = false;
     }
 
     /**
@@ -343,31 +322,29 @@ public class BracketeerProcessingContainer implements IDisposable, IBracketeerPr
      * existing ones keep the existing objects, so their positions keep following the edits.
      */
     public void apply(final ProcessingResult result) {
-        synchronized (_docLock) {
-            markAllToBeDeleted();
-            for (final BracketsPair pair : result.pairs()) {
-                try {
-                    add(pair);
-                } catch (final BadLocationException e) {
-                    skipped(e);
-                }
+        markAllToBeDeleted();
+        for (final BracketsPair pair : result.pairs()) {
+            try {
+                add(pair);
+            } catch (final BadLocationException e) {
+                skipped(e);
             }
-            for (final SingleBracket bracket : result.singles()) {
-                try {
-                    add(bracket);
-                } catch (final BadLocationException e) {
-                    skipped(e);
-                }
-            }
-            for (final Hint hint : result.hints()) {
-                try {
-                    add(hint);
-                } catch (final BadLocationException e) {
-                    skipped(e);
-                }
-            }
-            deleteAllMarked();
         }
+        for (final SingleBracket bracket : result.singles()) {
+            try {
+                add(bracket);
+            } catch (final BadLocationException e) {
+                skipped(e);
+            }
+        }
+        for (final Hint hint : result.hints()) {
+            try {
+                add(hint);
+            } catch (final BadLocationException e) {
+                skipped(e);
+            }
+        }
+        deleteAllMarked();
         updateComplete();
     }
 
@@ -378,78 +355,68 @@ public class BracketeerProcessingContainer implements IDisposable, IBracketeerPr
         }
     }
 
-    public boolean isUpdatingListeners() {
-        return _updatingListeners;
-    }
-
     @Override
     public void add(final BracketsPair pair) throws BadLocationException {
-        synchronized (_docLock) {
-            final ObjectContainer<BracketsPair> existing = findExistingObj(_bracketsPairList, pair);
+        final ObjectContainer<BracketsPair> existing = findExistingObj(_bracketsPairList, pair);
 
-            if (existing != null) {
-                if (existing.equals(pair) && !existing.getObject().hasDeletedPosition()) {
-                    existing.setToDelete(false);
-                    return;
-                } else {
-                    deletePair(existing);
-                }
+        if (existing != null) {
+            if (existing.equals(pair) && !existing.getObject().hasDeletedPosition()) {
+                existing.setToDelete(false);
+                return;
+            } else {
+                deletePair(existing);
             }
+        }
 
-            _bracketsPairsTouched = true;
+        _bracketsPairsTouched = true;
 
-            final ObjectContainer<BracketsPair> pairContainer = new ObjectContainer<>(pair);
+        final ObjectContainer<BracketsPair> pairContainer = new ObjectContainer<>(pair);
 
-            _bracketsPairList.add(pairContainer);
-            for (final SingleBracket br : pair.getBrackets()) {
-                addPosition(br.getPosition());
-            }
+        _bracketsPairList.add(pairContainer);
+        for (final SingleBracket br : pair.getBrackets()) {
+            addPosition(br.getPosition());
         }
     }
 
     @Override
     public void add(final SingleBracket bracket) throws BadLocationException {
-        synchronized (_docLock) {
-            final ObjectContainer<SingleBracket> existing = findExistingObj(_singleBrackets, bracket);
+        final ObjectContainer<SingleBracket> existing = findExistingObj(_singleBrackets, bracket);
 
-            if (existing != null) {
-                if (existing.equals(bracket) && existing.getObject().getPosition() != null) {
-                    existing.setToDelete(false);
-                    return;
-                } else {
-                    deleteSingle(existing);
-                }
+        if (existing != null) {
+            if (existing.equals(bracket) && existing.getObject().getPosition() != null) {
+                existing.setToDelete(false);
+                return;
+            } else {
+                deleteSingle(existing);
             }
-
-            _singleBracketsTouched = true;
-
-            _singleBrackets.add(new ObjectContainer<>(bracket));
-
-            addPosition(bracket.getPosition());
         }
+
+        _singleBracketsTouched = true;
+
+        _singleBrackets.add(new ObjectContainer<>(bracket));
+
+        addPosition(bracket.getPosition());
     }
 
     @Override
     public void add(final Hint hint) throws BadLocationException {
-        synchronized (_docLock) {
-            final ObjectContainer<Hint> existing = findExistingObj(_hints, hint);
+        final ObjectContainer<Hint> existing = findExistingObj(_hints, hint);
 
-            if (existing != null) {
-                if (existing.equals(hint) && !existing.getObject().hasDeletedPosition()) {
-                    existing.setToDelete(false);
-                    return;
-                } else {
-                    deleteHint(existing);
-                }
+        if (existing != null) {
+            if (existing.equals(hint) && !existing.getObject().hasDeletedPosition()) {
+                existing.setToDelete(false);
+                return;
+            } else {
+                deleteHint(existing);
             }
-
-            _hintsTouched = true;
-
-            _hints.add(new ObjectContainer<>(hint));
-
-            addPosition(hint.getHintPositionRaw());
-            addPosition(hint.getOriginPositionRaw());
         }
+
+        _hintsTouched = true;
+
+        _hints.add(new ObjectContainer<>(hint));
+
+        addPosition(hint.getHintPositionRaw());
+        addPosition(hint.getOriginPositionRaw());
     }
 
     private void addPosition(final Position position) throws BadLocationException {
@@ -481,35 +448,29 @@ public class BracketeerProcessingContainer implements IDisposable, IBracketeerPr
     }
 
     private void deletePair(final ObjectContainer<BracketsPair> objCont) {
-        synchronized (_docLock) {
-            final boolean found = _bracketsPairList.remove(objCont);
-            Assert.isTrue(found);
+        final boolean found = _bracketsPairList.remove(objCont);
+        Assert.isTrue(found);
 
-            for (final SingleBracket bracket : objCont.getObject().getBrackets()) {
-                delete(bracket.getPositionRaw());
-            }
-        }
-    }
-
-    private void deleteSingle(final ObjectContainer<SingleBracket> objCont) {
-        synchronized (_docLock) {
-            final boolean found = _singleBrackets.remove(objCont);
-            Assert.isTrue(found);
-
-            final SingleBracket bracket = objCont.getObject();
+        for (final SingleBracket bracket : objCont.getObject().getBrackets()) {
             delete(bracket.getPositionRaw());
         }
     }
 
-    private void deleteHint(final ObjectContainer<Hint> objCont) {
-        synchronized (_docLock) {
-            final boolean found = _hints.remove(objCont);
-            Assert.isTrue(found);
+    private void deleteSingle(final ObjectContainer<SingleBracket> objCont) {
+        final boolean found = _singleBrackets.remove(objCont);
+        Assert.isTrue(found);
 
-            final Hint hint = objCont.getObject();
-            delete(hint.getOriginPositionRaw());
-            delete(hint.getHintPositionRaw());
-        }
+        final SingleBracket bracket = objCont.getObject();
+        delete(bracket.getPositionRaw());
+    }
+
+    private void deleteHint(final ObjectContainer<Hint> objCont) {
+        final boolean found = _hints.remove(objCont);
+        Assert.isTrue(found);
+
+        final Hint hint = objCont.getObject();
+        delete(hint.getOriginPositionRaw());
+        delete(hint.getHintPositionRaw());
     }
 
     /*

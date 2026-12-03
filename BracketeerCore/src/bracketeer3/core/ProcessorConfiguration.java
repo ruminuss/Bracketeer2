@@ -312,18 +312,23 @@ public class ProcessorConfiguration implements IPropertyChangeListener {
     private final List<String> _hintTypes;
 
     public ProcessorConfiguration(final IConfigurationElement confElement) {
+        this(confElement.getAttribute("name"), hintTypesOf(confElement)); //$NON-NLS-1$
+    }
+
+    /** A configuration of a processor without hint types, read from the same preference store. For tests. */
+    ProcessorConfiguration(final String processorName) {
+        this(processorName, List.of());
+    }
+
+    private ProcessorConfiguration(final String processorName, final List<String> hintTypes) {
         _pairConf = new PairConfiguration();
         _singleConf = new SingleBracketConfiguration();
         _hintConf = new HintConfiguration();
         _generalConf = new GeneralConfiguration();
 
-        _hintTypes = new ArrayList<>();
+        _hintTypes = new ArrayList<>(hintTypes);
 
-        _name = confElement.getAttribute("name"); //$NON-NLS-1$
-        final IConfigurationElement[] hints = confElement.getChildren("Hint"); //$NON-NLS-1$
-        for (final IConfigurationElement hint : hints) {
-            _hintTypes.add(hint.getAttribute("type")); //$NON-NLS-1$
-        }
+        _name = processorName;
 
         final List<IPreferenceStore> stores = new ArrayList<>();
         stores.add(Activator.getDefault().getPreferenceStore());
@@ -334,6 +339,14 @@ public class ProcessorConfiguration implements IPropertyChangeListener {
         _listeners = new LinkedList<>();
 
         updateConfiguartion();
+    }
+
+    private static List<String> hintTypesOf(final IConfigurationElement confElement) {
+        final List<String> ret = new ArrayList<>();
+        for (final IConfigurationElement hint : confElement.getChildren("Hint")) { //$NON-NLS-1$
+            ret.add(hint.getAttribute("type")); //$NON-NLS-1$
+        }
+        return ret;
     }
 
     public String getName() {
