@@ -15,18 +15,12 @@
 package bracketeer3.core;
 
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.Iterator;
 import java.util.LinkedList;
 import java.util.List;
-import java.util.Map;
-import java.util.Map.Entry;
-import java.util.Set;
 
-import org.eclipse.core.resources.IMarker;
 import org.eclipse.core.resources.IResource;
 import org.eclipse.core.runtime.Assert;
-import org.eclipse.core.runtime.CoreException;
 import org.eclipse.jface.text.BadLocationException;
 import org.eclipse.jface.text.IDocument;
 import org.eclipse.jface.text.IPaintPositionManager;
@@ -38,9 +32,7 @@ import org.eclipse.jface.text.ITextViewerExtension5;
 import org.eclipse.jface.text.JFaceTextUtil;
 import org.eclipse.jface.text.Position;
 import org.eclipse.jface.text.Region;
-import org.eclipse.jface.text.source.Annotation;
 import org.eclipse.jface.text.source.IAnnotationModel;
-import org.eclipse.jface.text.source.IAnnotationModelExtension;
 import org.eclipse.jface.text.source.ISourceViewer;
 import org.eclipse.jface.text.source.projection.ProjectionViewer;
 import org.eclipse.swt.SWT;
@@ -62,7 +54,6 @@ import org.eclipse.ui.IEditorPart;
 import org.eclipse.ui.services.IDisposable;
 import org.eclipse.ui.texteditor.IDocumentProvider;
 import org.eclipse.ui.texteditor.ITextEditor;
-import org.eclipse.ui.texteditor.SimpleMarkerAnnotation;
 
 import bracketeer3.Activator;
 import bracketeer3.common.BracketsPair;
@@ -81,7 +72,7 @@ implements CaretListener, Listener, PaintListener, IDisposable, IPainter, IProce
     private ProcessorConfiguration _conf;
     private IResource _resource;
     private IAnnotationModel _annotationModel;
-    private Map<Annotation, Position> _annotationMap;
+    private UnmatchedBracketAnnotations _unmatchedAnnotations;
 
     private boolean _isActive;
 
@@ -108,7 +99,7 @@ implements CaretListener, Listener, PaintListener, IDisposable, IPainter, IProce
         _doc = null;
         _resource = null;
         _annotationModel = null;
-        _annotationMap = new HashMap<>();
+        _unmatchedAnnotations = null;
 
         _isActive = false;
 
@@ -146,6 +137,11 @@ implements CaretListener, Listener, PaintListener, IDisposable, IPainter, IProce
             _processing = null;
         }
 
+        // not set to null: a late notification of the old processing thread may still update it
+        if (_unmatchedAnnotations != null) {
+            _unmatchedAnnotations.dispose();
+        }
+
         _sourceViewer = null;
         _textWidget = null;
     }
@@ -180,6 +176,7 @@ implements CaretListener, Listener, PaintListener, IDisposable, IPainter, IProce
             final IDocumentProvider provider = editor.getDocumentProvider();
             _annotationModel = provider.getAnnotationModel(editor.getEditorInput());
         }
+        _unmatchedAnnotations = new UnmatchedBracketAnnotations(_resource, _annotationModel, doc);
 
         _processing = DocumentProcessingFactory.create(doc, processor, _textWidget.getDisplay());
         _processing.addListener(this);
@@ -1002,7 +999,7 @@ implements CaretListener, Listener, PaintListener, IDisposable, IPainter, IProce
     }
 
     private void addPaintableObjectsSingles(final List<SingleBracket> listOfSingles, final List<PaintableBracket> paintableObjectsList) {
-        final Map<Annotation, Position> newMap = new HashMap<>();
+        final List<Position> unmatched = new ArrayList<>();
         for (final SingleBracket bracket : listOfSingles) {
             final Position pos = bracket.getPositionRaw();
             final RGB fg = _conf.getSingleBracketConfiguration().getColor(true);
@@ -1010,39 +1007,12 @@ implements CaretListener, Listener, PaintListener, IDisposable, IPainter, IProce
             final String highlightType = _conf.getSingleBracketConfiguration().getHighlightType();
             paintableObjectsList.add(new PaintableBracket(pos, fg, bg, highlightType));
 
-            if (_conf.getSingleBracketConfiguration().getAnnotate() && _resource != null && _annotationMap != null) {
-                try {
-                    final IMarker marker = _resource.createMarker("bracketeer3.unmatchedBracket.marker"); //$NON-NLS-1$
-
-                    final SimpleMarkerAnnotation ma = new SimpleMarkerAnnotation("bracketeer3.unmatchedBracket.annotation", //$NON-NLS-1$
-                            marker);
-
-                    final Position newPos = new Position(pos.getOffset());
-                    newMap.put(ma, newPos);
-                } catch (final CoreException e) {
-                    Activator.log(e);
-                }
+            if (_conf.getSingleBracketConfiguration().getAnnotate()) {
+                unmatched.add(pos);
             }
         }
 
-        final Set<Annotation> oldKeySet = _annotationMap.keySet();
-        if (!oldKeySet.isEmpty() || !newMap.isEmpty()) {
-            _annotationModel.connect(_doc);
-
-            if (_annotationModel instanceof IAnnotationModelExtension) {
-                ((IAnnotationModelExtension) _annotationModel).replaceAnnotations(oldKeySet.toArray(new Annotation[oldKeySet.size()]), newMap);
-            } else {
-                for (final Annotation annotation : oldKeySet) {
-                    _annotationModel.removeAnnotation(annotation);
-                }
-                for (final Entry<Annotation, Position> mapEntry : newMap.entrySet()) {
-                    _annotationModel.addAnnotation(mapEntry.getKey(), mapEntry.getValue());
-                }
-            }
-
-            _annotationMap = newMap;
-            _annotationModel.disconnect(_doc);
-        }
+        _unmatchedAnnotations.update(unmatched);
     }
 
     private void clearPopup() {

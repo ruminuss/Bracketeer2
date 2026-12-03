@@ -11,7 +11,9 @@
 package bracketeer3.testutil;
 
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Deque;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -24,17 +26,30 @@ import bracketeer3.common.IBracketeerProcessingContainer;
 import bracketeer3.common.SingleBracket;
 import bracketeer3.extensionpoint.BracketeerProcessor;
 
-/** A scriptable processor for tests. Handles only '(' and ')'. */
+/**
+ * A scriptable processor for tests. Handles only '(' and ')'.
+ * <p>
+ * Each run takes a snapshot of the document text on entry, then signals the entry (see {@link #awaitEntered}), then
+ * blocks if a hold was armed with {@link #holdNextRun()}, and finally parses the snapshot. Parsing the snapshot (not
+ * the live document) models a real processor that works on an AST of the text it started with, so a run that was
+ * overtaken by an edit produces stale offsets.
+ */
 public class FakeProcessor extends BracketeerProcessor {
     public enum Mode {
         NORMAL, THROW, SELF_CANCEL
     }
 
+    /** Number of runs entered so far. Read-only for tests. */
     public final AtomicInteger runs = new AtomicInteger();
     private volatile Mode _mode;
-    private volatile CountDownLatch _entered = new CountDownLatch(0);
-    private volatile CountDownLatch _gate = new CountDownLatch(0);
-    private volatile boolean _hold;
+
+    private final Object _lock = new Object();
+    /** Armed by {@link #holdNextRun()}, taken by the next run. Guarded by _lock. */
+    private CountDownLatch _pendingHold;
+    /** Holds taken by runs and not yet released. Guarded by _lock. */
+    private final List<CountDownLatch> _activeHolds = new ArrayList<>();
+    private volatile long _holdTimeoutMs = 10_000;
+    private final AtomicInteger _holdTimeouts = new AtomicInteger();
 
     public FakeProcessor(final IDocument doc, final Mode mode) {
         super(doc);
@@ -45,38 +60,75 @@ public class FakeProcessor extends BracketeerProcessor {
         _mode = mode;
     }
 
-    /** Makes the next run block (after signalling entry) until {@link #release()}. */
+    /** How long a held run waits for {@link #release()} before giving up (default 10 s). */
+    public void setHoldTimeout(final long ms) {
+        _holdTimeoutMs = ms;
+    }
+
+    /**
+     * Makes the next run (only that one) block after signalling its entry until {@link #release()}. Calling it again
+     * before that run started has no further effect.
+     */
     public void holdNextRun() {
-        _gate = new CountDownLatch(1);
-        _hold = true;
+        synchronized (_lock) {
+            if (_pendingHold == null) {
+                _pendingHold = new CountDownLatch(1);
+            }
+        }
     }
 
+    /** Releases every blocked run and disarms a hold that no run has taken yet. Safe to call any time. */
     public void release() {
-        _hold = false;
-        _gate.countDown();
+        synchronized (_lock) {
+            if (_pendingHold != null) {
+                _pendingHold.countDown();
+                _pendingHold = null;
+            }
+            for (final CountDownLatch l : _activeHolds) {
+                l.countDown();
+            }
+            _activeHolds.clear();
+        }
     }
 
-    /** Waits until the processor was entered n more times (counted from the first call). */
+    /**
+     * Number of held runs that gave up waiting for {@link #release()}. Such a run also throws an
+     * {@link IllegalStateException} so it does not silently continue.
+     */
+    public int holdTimeouts() {
+        return _holdTimeouts.get();
+    }
+
+    /** Waits (without pumping the UI) until at least n runs in total were entered. */
     public boolean awaitEntered(final int n, final long ms) throws InterruptedException {
         final long end = System.currentTimeMillis() + ms;
-        while (runs.get() < n) {
-            if (System.currentTimeMillis() >= end) {
-                return false;
+        synchronized (_lock) {
+            while (runs.get() < n) {
+                final long left = end - System.currentTimeMillis();
+                if (left <= 0) {
+                    return false;
+                }
+                _lock.wait(left);
             }
-            Thread.sleep(5);
+            return true;
         }
-        return true;
     }
 
     @Override
     public void processDocument(final IDocument doc, final IBracketeerProcessingContainer container) {
-        runs.incrementAndGet();
-        if (_hold) {
-            try {
-                _gate.await(30, TimeUnit.SECONDS);
-            } catch (final InterruptedException e) {
-                Thread.currentThread().interrupt();
+        final String text = doc.get();
+        final CountDownLatch hold;
+        synchronized (_lock) {
+            runs.incrementAndGet();
+            hold = _pendingHold;
+            _pendingHold = null;
+            if (hold != null) {
+                _activeHolds.add(hold);
             }
+            _lock.notifyAll();
+        }
+        if (hold != null) {
+            waitForRelease(hold);
         }
         switch (_mode) {
         case THROW:
@@ -90,8 +142,8 @@ public class FakeProcessor extends BracketeerProcessor {
 
         final Deque<Integer> stack = new ArrayDeque<>();
         try {
-            for (int i = 0; i < doc.getLength(); i++) {
-                final char c = doc.getChar(i);
+            for (int i = 0; i < text.length(); i++) {
+                final char c = text.charAt(i);
                 if (c == '(') {
                     stack.push(i);
                 } else if (c == ')') {
@@ -107,6 +159,23 @@ public class FakeProcessor extends BracketeerProcessor {
             }
         } catch (final BadLocationException e) {
             throw new IllegalStateException(e);
+        }
+    }
+
+    private void waitForRelease(final CountDownLatch hold) {
+        boolean released;
+        try {
+            released = hold.await(_holdTimeoutMs, TimeUnit.MILLISECONDS);
+        } catch (final InterruptedException e) {
+            Thread.currentThread().interrupt();
+            released = false;
+        }
+        if (!released) {
+            synchronized (_lock) {
+                _activeHolds.remove(hold);
+            }
+            _holdTimeouts.incrementAndGet();
+            throw new IllegalStateException("FakeProcessor hold was never released"); //$NON-NLS-1$
         }
     }
 }

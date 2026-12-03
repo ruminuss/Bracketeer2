@@ -11,6 +11,9 @@
 package bracketeer3.testutil;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -76,5 +79,83 @@ public class FakeProcessorTest {
         assertEquals(1, container.singles.size());
         assertEquals(5, container.singles.get(0).getPosition().getOffset());
         assertEquals(1, processor.runs.get());
+    }
+
+    private static Thread runInThread(final FakeProcessor processor, final Document doc) {
+        final Thread t = new Thread(() -> {
+            try {
+                processor.processDocument(doc, new ListContainer());
+            } catch (final RuntimeException e) {
+                // a timed-out hold throws; the test checks the counters
+            }
+        }, "FakeProcessorTest"); //$NON-NLS-1$
+        t.setDaemon(true);
+        t.start();
+        return t;
+    }
+
+    @Test
+    void awaitEnteredReturnsWhenRunIsEntered() throws InterruptedException {
+        final Document doc = new Document("(a)"); //$NON-NLS-1$
+        final FakeProcessor processor = new FakeProcessor(doc, FakeProcessor.Mode.NORMAL);
+
+        assertFalse(processor.awaitEntered(1, 50));
+        final Thread t = runInThread(processor, doc);
+
+        assertTrue(processor.awaitEntered(1, 5000));
+        t.join(5000);
+        assertFalse(t.isAlive());
+    }
+
+    @Test
+    void holdBlocksOnlyTheNextRun() throws InterruptedException {
+        final Document doc = new Document("(a)"); //$NON-NLS-1$
+        final FakeProcessor processor = new FakeProcessor(doc, FakeProcessor.Mode.NORMAL);
+        try {
+            processor.holdNextRun();
+            processor.holdNextRun(); // a second call must not arm another hold
+            final Thread first = runInThread(processor, doc);
+            assertTrue(processor.awaitEntered(1, 5000));
+
+            final Thread second = runInThread(processor, doc);
+            second.join(2000);
+            assertFalse(second.isAlive(), "second run must not be held"); //$NON-NLS-1$
+            assertTrue(first.isAlive(), "first run must still be held"); //$NON-NLS-1$
+
+            processor.release();
+            first.join(5000);
+            assertFalse(first.isAlive());
+            assertEquals(2, processor.runs.get());
+        } finally {
+            processor.release();
+        }
+    }
+
+    @Test
+    void releaseBeforeRunDisarmsTheHold() throws InterruptedException {
+        final Document doc = new Document("(a)"); //$NON-NLS-1$
+        final FakeProcessor processor = new FakeProcessor(doc, FakeProcessor.Mode.NORMAL);
+        processor.holdNextRun();
+        processor.release();
+
+        final Thread t = runInThread(processor, doc);
+        t.join(5000);
+        assertFalse(t.isAlive());
+    }
+
+    @Test
+    void holdThatTimesOutFailsLoudly() throws InterruptedException {
+        final Document doc = new Document("(a)"); //$NON-NLS-1$
+        final FakeProcessor processor = new FakeProcessor(doc, FakeProcessor.Mode.NORMAL);
+        processor.setHoldTimeout(100);
+        processor.holdNextRun();
+        final ListContainer container = new ListContainer();
+
+        final IllegalStateException e = assertThrows(IllegalStateException.class,
+                () -> processor.processDocument(doc, container));
+
+        assertTrue(e.getMessage().contains("never released")); //$NON-NLS-1$
+        assertEquals(1, processor.holdTimeouts());
+        assertTrue(container.pairs.isEmpty(), "a timed-out run must not go on"); //$NON-NLS-1$
     }
 }
