@@ -93,7 +93,7 @@ void unmatched() {
 | 4b | C++: 3b와 같음 | OK (최소 줄 수 1로 낮춘 뒤) | OK (최소 줄 수 1) | OK |
 | 4c | C++: 3c와 같음 | OK | OK | OK |
 | 5 | 툴바 토글 버튼 3개 동작, Ctrl+[ 다음 Ctrl+S(주변 괄호), Ctrl+[ 다음 Ctrl+H(힌트) | 툴바 버튼 안 보임, 단축키는 동작 | OK — 툴바 버튼 3개 보임 (코어 jar에 icons/ 누락 수정, b78465b) | OK |
-| 6 | 닫는 `}`에 마우스를 올리면 화면 밖 `{` 줄 팝업 | OK | OK | Java OK. C++: Bracketeer 팝업 대신 CDT 자체 툴팁이 뜸 (해당 코드는 0단계에서 바뀌지 않음, 이후 단계 과제로 기록) |
+| 6 | 닫는 `}`에 마우스를 올리면 화면 밖 `{` 줄 팝업 | OK | OK | OK — Java·C++ 모두 에디터 맨 위 3줄 띠로 뜸 (Java는 JDT 자체 툴팁도 같이 뜸). 주의: `}` 옆에 힌트가 있으면 설계상 팝업을 안 띄우고("Unless there is a hint"), "Show matching pairs … near the hover point"를 끄면 팝업도 조용히 실패하며 Error Log에 오류가 쌓임 — 원본부터 있던 결함, 1단계 과제 |
 | 7 | Error Log에 Bracketeer 관련 오류 없음 (있으면 메시지 기록) | OK | OK (아이콘 오류 해결 후. 남은 항목은 다른 플러그인 것) | OK (Bracketeer3 관련 항목 없음. 남은 항목은 CDT 컴파일러 없음·다른 플러그인·지워진 2.0.0 사이트 등록) |
 | 8 | (최종만) 예전 설정 가져오기: Task 9 Step 2 | — | — | OK — ws-final에서 최소 줄 수 1이 넘어옴, Restore Defaults 후 재시작해도 15 유지 (`Legacy.ImportDone=true`만 남음) |
 | 9 | (최종만, 선택) 원본과 함께 설치 시 안내 한 번 | — | — | OK — 안내 창 한 번, Error Log에 `bracketeer3.core` 경고 1건 |
