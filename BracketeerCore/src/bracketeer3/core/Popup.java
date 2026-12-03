@@ -43,43 +43,44 @@ public class Popup implements IDisposable, PaintListener {
         _bracketToPaint = null;
 
         _shell = new Shell(parentSt.getShell(), SWT.NO_FOCUS | SWT.ON_TOP | SWT.TOOL);
-        _shell.setLayout(new FillLayout());
-
-        final Composite inner = new Composite(_shell, SWT.NONE);
-        inner.setLayout(new FillLayout());
-
-        _sourceViewer = new SourceViewer(inner, null, null, false, SWT.MULTI);
-
-        _sourceViewer.setEditable(false);
-        final StyledText textWidget = _sourceViewer.getTextWidget();
-        textWidget.setFont(parentSt.getFont());
-        textWidget.setTabs(parentSt.getTabs());
-        textWidget.setForeground(parentSt.getForeground());
-        textWidget.setBackground(parentSt.getBackground());
-        textWidget.addPaintListener(this);
-
-        final GC gc = new GC(textWidget);
-        int popupHight = 70;
         try {
-            popupHight = gc.getFontMetrics().getHeight() * 3;
-        } finally {
-            gc.dispose();
-        }
+            _shell.setLayout(new FillLayout());
 
-        try {
+            final Composite inner = new Composite(_shell, SWT.NONE);
+            inner.setLayout(new FillLayout());
+
+            _sourceViewer = new SourceViewer(inner, null, null, false, SWT.MULTI);
+
+            _sourceViewer.setEditable(false);
+            final StyledText textWidget = _sourceViewer.getTextWidget();
+            textWidget.setFont(parentSt.getFont());
+            textWidget.setTabs(parentSt.getTabs());
+            textWidget.setForeground(parentSt.getForeground());
+            textWidget.setBackground(parentSt.getBackground());
+            textWidget.addPaintListener(this);
+
+            final GC gc = new GC(textWidget);
+            int popupHight = 70;
+            try {
+                popupHight = gc.getFontMetrics().getHeight() * 3;
+            } finally {
+                gc.dispose();
+            }
+
             updatePopupContent(_sourceViewer, parentSv, parentSt, origDoc, paintBracket);
-        } catch (final BadLocationException e) {
-            dispose();
+
+            final Point txtSize = new Point(parentSt.getSize().x, popupHight);
+
+            _shell.setSize(txtSize);
+            final Point parentLocation = parentSt.getDisplay().map(parentSt, null, 0, 0);
+            _shell.setLocation(parentLocation.x, parentLocation.y - txtSize.y);
+
+            _shell.setVisible(true);
+        } catch (RuntimeException | BadLocationException e) {
+            // Core-8: never leave the (invisible) shell behind
+            _shell.dispose();
             throw e;
         }
-
-        final Point txtSize = new Point(parentSt.getSize().x, popupHight);
-
-        _shell.setSize(txtSize);
-        final Point parentLocation = parentSt.getDisplay().map(parentSt, null, 0, 0);
-        _shell.setLocation(parentLocation.x, parentLocation.y - txtSize.y);
-
-        _shell.setVisible(true);
     }
 
     private void updatePopupContent(final SourceViewer sv, final ISourceViewer parentSv, final StyledText parentSt, final IDocument origDoc,
@@ -103,24 +104,33 @@ public class Popup implements IDisposable, PaintListener {
             }
             final int line = lines[i];
 
+            final IRegion region = origDoc.getLineInformation(line);
+            // Core-8: a folded line has no widget range, so its styles cannot be read. A folded context line is
+            // left out; the bracket's own line is always shown (unstyled if folded).
+            final IRegion widgetRegion = TextUtils.getWidgetRange(parentSv, region.getOffset(), region.getLength());
+            if (widgetRegion == null && i != 1) {
+                continue;
+            }
+
             if (!txt.isEmpty()) {
                 txt += "\r\n"; //$NON-NLS-1$
             }
 
-            int newDocOffset = txt.length();
-            IRegion region = origDoc.getLineInformation(line);
+            final int newDocOffset = txt.length();
             txt += origDoc.get(region.getOffset(), region.getLength());
             if (i == 1) {
                 final Position newPos = new Position(origPos.getOffset() - region.getOffset() + newDocOffset, 1);
                 _bracketToPaint = paintBracket.clone(newPos);
             }
 
-            region = TextUtils.getWidgetRange(parentSv, region.getOffset(), region.getLength());
+            if (widgetRegion == null) {
+                continue;
+            }
 
-            final StyleRange[] ranges = parentSt.getStyleRanges(region.getOffset(), region.getLength());
+            final StyleRange[] ranges = parentSt.getStyleRanges(widgetRegion.getOffset(), widgetRegion.getLength());
             for (final StyleRange styleRange : ranges) {
-                styleRange.start = newDocOffset;
-                newDocOffset += styleRange.length;
+                // Core-15: keep each range at its place in the line, unstyled gaps included
+                styleRange.start = newDocOffset + (styleRange.start - widgetRegion.getOffset());
                 styleRanges.add(styleRange);
             }
         }
@@ -154,6 +164,11 @@ public class Popup implements IDisposable, PaintListener {
             }
         }
         return null;
+    }
+
+    /** The popup's own text widget. For tests. */
+    StyledText getTextWidgetForTest() {
+        return _sourceViewer.getTextWidget();
     }
 
     @Override

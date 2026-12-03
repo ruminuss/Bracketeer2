@@ -880,6 +880,8 @@ implements CaretListener, Listener, PaintListener, IDisposable, IPainter, IProce
             return false;
         }
 
+        // use the hovered highlighting of the bracket when there is one, otherwise paint it as the first pair:
+        // the popup does not depend on "show matching pairs near the hover point" being enabled
         PaintableBracket paintBracket = null;
         for (final PaintableBracket paintableBracket : _hoveredPairsToPaint) {
             if (paintableBracket.getPosition().equals(pos)) {
@@ -889,8 +891,9 @@ implements CaretListener, Listener, PaintListener, IDisposable, IPainter, IProce
         }
 
         if (paintBracket == null) {
-            Activator.log(Messages.BracketsHighlighter_MatchNotHighlighetd);
-            return false;
+            final ProcessorConfiguration.PairConfiguration pairConf = _conf.getPairConfiguration();
+            paintBracket = new PaintableBracket(pair.getOpeningBracket().getPositionRaw(), pairConf.getColor(true, 0), pairConf.getColor(false, 0),
+                    pairConf.getHighlightType(0));
         }
 
         try {
