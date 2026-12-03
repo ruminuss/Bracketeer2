@@ -76,7 +76,7 @@ implements CaretListener, Listener, PaintListener, IDisposable, IPainter, IProce
 
     private ISourceViewer _sourceViewer;
     private StyledText _textWidget;
-    private ProcessingThread _processingThread;
+    private IDocumentProcessing _processing;
     private IDocument _doc;
     private ProcessorConfiguration _conf;
     private IResource _resource;
@@ -102,7 +102,7 @@ implements CaretListener, Listener, PaintListener, IDisposable, IPainter, IProce
 
     public BracketsHighlighter() {
         _sourceViewer = null;
-        _processingThread = null;
+        _processing = null;
         _textWidget = null;
         _conf = null;
         _doc = null;
@@ -140,10 +140,10 @@ implements CaretListener, Listener, PaintListener, IDisposable, IPainter, IProce
         final ITextViewerExtension2 extension = (ITextViewerExtension2) _sourceViewer;
         extension.removePainter(this);
 
-        if (_processingThread != null) {
-            _processingThread.getBracketContainer().removeListener(this);
-            _processingThread.dispose();
-            _processingThread = null;
+        if (_processing != null) {
+            _processing.removeListener(this);
+            _processing.dispose();
+            _processing = null;
         }
 
         _sourceViewer = null;
@@ -181,8 +181,9 @@ implements CaretListener, Listener, PaintListener, IDisposable, IPainter, IProce
             _annotationModel = provider.getAnnotationModel(editor.getEditorInput());
         }
 
-        _processingThread = new ProcessingThread(doc, processor);
-        _processingThread.getBracketContainer().addListener(this);
+        _processing = DocumentProcessingFactory.create(doc, processor, _textWidget.getDisplay());
+        _processing.addListener(this);
+        _processing.start();
         _conf.addListener(this);
 
         final ITextViewerExtension2 extension = (ITextViewerExtension2) textViewer;
@@ -258,7 +259,7 @@ implements CaretListener, Listener, PaintListener, IDisposable, IPainter, IProce
 
         case SWT.MouseDown:
             if (_mousePointingAtHint != null) {
-                final Hint hint = _processingThread.getBracketContainer().getHint(_mousePointingAtHint.getPosition().getOffset());
+                final Hint hint = _processing.getContainer().getHint(_mousePointingAtHint.getPosition().getOffset());
                 if (hint == null) {
                     Activator.log(Messages.BracketsHighlighter_ErrHintNotFound);
                     break;
@@ -266,7 +267,7 @@ implements CaretListener, Listener, PaintListener, IDisposable, IPainter, IProce
                 jumpToPosition(hint.getOriginPosition());
             }
             if (_mousePointingAtBracket != null) {
-                final List<BracketsPair> pairs = _processingThread.getBracketContainer().getMatchingPairs(_mousePointingAtBracket.getPosition().getOffset(), 1);
+                final List<BracketsPair> pairs = _processing.getContainer().getMatchingPairs(_mousePointingAtBracket.getPosition().getOffset(), 1);
                 if (pairs.size() == 0 || pairs.size() > 1) {
                     Activator.log(Messages.BracketsHighlighter_ErrPairNotFound);
                     break;
@@ -639,7 +640,7 @@ implements CaretListener, Listener, PaintListener, IDisposable, IPainter, IProce
             gc.dispose();
         }
 
-        final BracketeerProcessingContainer cont = _processingThread.getBracketContainer();
+        final BracketeerProcessingContainer cont = _processing.getContainer();
         final List<BracketsPair> pairs = cont.getMatchingPairs(caret, 1);
         Assert.isTrue(pairs.size() <= 1);
         if (pairs.size() == 0) {
@@ -695,7 +696,7 @@ implements CaretListener, Listener, PaintListener, IDisposable, IPainter, IProce
             return clearSurroundingPairsToPaint();
         }
 
-        final BracketeerProcessingContainer cont = _processingThread.getBracketContainer();
+        final BracketeerProcessingContainer cont = _processing.getContainer();
         List<BracketsPair> listOfPairs = cont.getPairsSurrounding(caretOffset);
 
         /* excluding... */
@@ -732,7 +733,7 @@ implements CaretListener, Listener, PaintListener, IDisposable, IPainter, IProce
     }
 
     private boolean updateSingleBrackets() {
-        final BracketeerProcessingContainer cont = _processingThread.getBracketContainer();
+        final BracketeerProcessingContainer cont = _processing.getContainer();
         final List<SingleBracket> list = cont.getSingleBrackets();
 
         // do nothing if _surroundingPairsToPaint is equal to listOfPairs
@@ -749,7 +750,7 @@ implements CaretListener, Listener, PaintListener, IDisposable, IPainter, IProce
     }
 
     private boolean updateHints() {
-        final BracketeerProcessingContainer cont = _processingThread.getBracketContainer();
+        final BracketeerProcessingContainer cont = _processing.getContainer();
 
         final ArrayList<PaintableHint> hintsToPaint = new ArrayList<>();
         final HintConfiguration conf = _conf.getHintConfiguration();
@@ -831,7 +832,7 @@ implements CaretListener, Listener, PaintListener, IDisposable, IPainter, IProce
             return false;
         }
 
-        final BracketeerProcessingContainer cont = _processingThread.getBracketContainer();
+        final BracketeerProcessingContainer cont = _processing.getContainer();
         final List<BracketsPair> listOfPairs = cont.getMatchingPairs(origCaret, 1);
         if (listOfPairs.isEmpty()) {
             return false;
@@ -887,7 +888,7 @@ implements CaretListener, Listener, PaintListener, IDisposable, IPainter, IProce
         final int length = 4;
         final int startPoint = origCaret - 2;
 
-        final BracketeerProcessingContainer cont = _processingThread.getBracketContainer();
+        final BracketeerProcessingContainer cont = _processing.getContainer();
         List<BracketsPair> listOfPairs = cont.getMatchingPairs(startPoint, length);
         listOfPairs = sortPairs(listOfPairs);
 
@@ -913,7 +914,7 @@ implements CaretListener, Listener, PaintListener, IDisposable, IPainter, IProce
     }
 
     private boolean showHoveredHint(final int origCaret) {
-        final BracketeerProcessingContainer cont = _processingThread.getBracketContainer();
+        final BracketeerProcessingContainer cont = _processing.getContainer();
         Hint hint = cont.getHint(origCaret);
         final HintConfiguration conf = _conf.getHintConfiguration();
         if (!conf.isShowOnHover()) {
