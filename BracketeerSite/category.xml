@@ -1,18 +1,13 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <site>
-   <feature id="me.glindholm.plugin.bracketeer2.feature" version="2.0.0.qualifier">
-      <category name="me.glindholm.plugin.bracketeer2"/>
+   <feature id="bracketeer3.feature" version="1.0.0.qualifier">
+      <category name="bracketeer3"/>
    </feature>
-   <feature id="me.glindholm.plugin.bracketeer2.JDTFeature" version="2.0.0.qualifier">
-      <category name="me.glindholm.plugin.bracketeer2"/>
+   <feature id="bracketeer3.jdt.feature" version="1.0.0.qualifier">
+      <category name="bracketeer3"/>
    </feature>
-   <feature id="me.glindholm.plugin.bracketeer2.CDTFeature" version="2.0.0.qualifier">
-      <category name="me.glindholm.plugin.bracketeer2.optional"/>
+   <feature id="bracketeer3.cdt.feature" version="1.0.0.qualifier">
+      <category name="bracketeer3"/>
    </feature>
-   <category-def name="me.glindholm.plugin.bracketeer2" label="Bracketeer2"/>
-   <category-def name="me.glindholm.plugin.bracketeer2.optional" label="Bracketeer2 (CDT)">
-      <description>
-         CDT support (unsupported)
-      </description>
-   </category-def>
+   <category-def name="bracketeer3" label="Bracketeer3"/>
 </site>

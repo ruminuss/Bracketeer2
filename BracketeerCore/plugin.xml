@@ -1,47 +1,47 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <?eclipse version="3.4"?>
 <plugin>
-   <extension-point id="me.glindholm.plugin.bracketeer2.processorsFactory" name="%processorFactory.extension-point.name" schema="schema/me.glindholm.plugin.bracketeer2.processorsFactory.exsd"/>
+   <extension-point id="bracketeer3.processorsFactory" name="%processorFactory.extension-point.name" schema="schema/bracketeer3.processorsFactory.exsd"/>
    <extension
          point="org.eclipse.ui.preferencePages">
       <page
-            category="Bracketeer.preferencePages.Main"
-            class="me.glindholm.plugin.bracketeer2.preferences.HighlightingBracketsPrefPage"
-            id="Bracketeer.preferencePages.Main.BracketHighlighting"
+            category="bracketeer3.preferencePages.Main"
+            class="bracketeer3.preferences.HighlightingBracketsPrefPage"
+            id="bracketeer3.preferencePages.Main.BracketHighlighting"
             name="%page.highlight">
          <keywordReference
-               id="me.glindholm.plugin.bracketeer2.keywords.bracketHighlighting">
+               id="bracketeer3.keywords.bracketHighlighting">
          </keywordReference>
       </page>
       <page
             category="org.eclipse.ui.preferencePages.Editors"
-            class="me.glindholm.plugin.bracketeer2.preferences.MainPrefPage"
-            id="Bracketeer.preferencePages.Main"
+            class="bracketeer3.preferences.MainPrefPage"
+            id="bracketeer3.preferencePages.Main"
             name="%page.main">
          <keywordReference
-               id="me.glindholm.plugin.bracketeer2.keywords.main">
+               id="bracketeer3.keywords.main">
          </keywordReference>
       </page>
       <page
-            category="Bracketeer.preferencePages.Main"
-            class="me.glindholm.plugin.bracketeer2.preferences.HintsPrefPage"
-            id="Bracketeer.preferencePages.Main.Hint"
+            category="bracketeer3.preferencePages.Main"
+            class="bracketeer3.preferences.HintsPrefPage"
+            id="bracketeer3.preferencePages.Main.Hint"
             name="%page.hints">
          <keywordReference
-               id="me.glindholm.plugin.bracketeer2.keywords.hints">
+               id="bracketeer3.keywords.hints">
          </keywordReference>
       </page>
    </extension>
    <extension
          point="org.eclipse.core.runtime.preferences">
       <initializer
-            class="me.glindholm.plugin.bracketeer2.preferences.PreferencesInitializer">
+            class="bracketeer3.preferences.PreferencesInitializer">
       </initializer>
    </extension>
    <extension
          point="org.eclipse.ui.startup">
       <startup
-            class="me.glindholm.plugin.bracketeer2.core.Startup"></startup>
+            class="bracketeer3.core.Startup"></startup>
    </extension>
    <extension
          point="org.eclipse.ui.menus">
@@ -50,24 +50,24 @@
             locationURI="toolbar:org.eclipse.ui.main.toolbar?after=additions">
         
          <toolbar
-               id="me.glindholm.plugin.bracketeer2.toolbar"
+               id="bracketeer3.toolbar"
                label="%toolbar.label">
             <command
-                  commandId="me.glindholm.plugin.bracketeer2.commands.EnableSurroundingBrackets"
+                  commandId="bracketeer3.commands.EnableSurroundingBrackets"
                   icon="icons/surrounding.gif"
                   label="%command.surrounding.name"
                   style="toggle"
                   tooltip="%command.surrounding.description">
             </command>
             <command
-                  commandId="me.glindholm.plugin.bracketeer2.commands.EnableHoveredBrackets"
+                  commandId="bracketeer3.commands.EnableHoveredBrackets"
                   icon="icons/hoveredBrackets.gif"
                   label="%command.hoveredBrackets.name"
                   style="toggle"
                   tooltip="%command.hoveredBrackets.description">
             </command>
             <command
-                  commandId="me.glindholm.plugin.bracketeer2.commands.EnableHintsInEditor"
+                  commandId="bracketeer3.commands.EnableHintsInEditor"
                   icon="icons/hint.gif"
                   label="%command.editorHints.name"
                   style="toggle"
@@ -79,48 +79,48 @@
    <extension
          point="org.eclipse.ui.commands">
       <command
-            categoryId="me.glindholm.plugin.bracketeer2.category"
+            categoryId="bracketeer3.category"
             description="%command.surrounding.description"
-            id="me.glindholm.plugin.bracketeer2.commands.EnableSurroundingBrackets"
+            id="bracketeer3.commands.EnableSurroundingBrackets"
             name="%command.surrounding.name">
          <state
-               class="me.glindholm.plugin.bracketeer2.commands.BracketeerToggleState:Surrounding.Enable"
+               class="bracketeer3.commands.BracketeerToggleState:Surrounding.Enable"
                id="org.eclipse.ui.commands.toggleState">
          </state>
       </command>
       <command
-            categoryId="me.glindholm.plugin.bracketeer2.category"
+            categoryId="bracketeer3.category"
             description="%command.hoveredBrackets.description"
-            id="me.glindholm.plugin.bracketeer2.commands.EnableHoveredBrackets"
+            id="bracketeer3.commands.EnableHoveredBrackets"
             name="%command.hoveredBrackets.name">
          <state
-               class="me.glindholm.plugin.bracketeer2.commands.BracketeerToggleState:Hovering.Enable"
+               class="bracketeer3.commands.BracketeerToggleState:Hovering.Enable"
                id="org.eclipse.ui.commands.toggleState">
          </state>
       </command>
       <command
-            categoryId="me.glindholm.plugin.bracketeer2.category"
+            categoryId="bracketeer3.category"
             description="%command.editorHints.description"
-            id="me.glindholm.plugin.bracketeer2.commands.EnableHintsInEditor"
+            id="bracketeer3.commands.EnableHintsInEditor"
             name="%command.editorHints.name">
          <state
-               class="me.glindholm.plugin.bracketeer2.commands.BracketeerToggleState:Hints.Globals.ShowInEditor"
+               class="bracketeer3.commands.BracketeerToggleState:Hints.Globals.ShowInEditor"
                id="org.eclipse.ui.commands.toggleState">
          </state>
       </command>
       <category
-            id="me.glindholm.plugin.bracketeer2.category"
+            id="bracketeer3.category"
             name="%category.name">
       </category>
    </extension>
    <extension
          point="org.eclipse.ui.handlers">
       <handler
-            class="me.glindholm.plugin.bracketeer2.commands.BracketeerToggleCommandHendler"
-            commandId="me.glindholm.plugin.bracketeer2.commands.EnableSurroundingBrackets">
+            class="bracketeer3.commands.BracketeerToggleCommandHendler"
+            commandId="bracketeer3.commands.EnableSurroundingBrackets">
          <activeWhen>
             <with
-                  variable="me.glindholm.plugin.bracketeer2.pluginName">
+                  variable="bracketeer3.pluginName">
                <not>
                   <equals
                         value="">
@@ -130,11 +130,11 @@
          </activeWhen>
       </handler>
       <handler
-            class="me.glindholm.plugin.bracketeer2.commands.BracketeerToggleCommandHendler"
-            commandId="me.glindholm.plugin.bracketeer2.commands.EnableHoveredBrackets">
+            class="bracketeer3.commands.BracketeerToggleCommandHendler"
+            commandId="bracketeer3.commands.EnableHoveredBrackets">
          <activeWhen>
             <with
-                  variable="me.glindholm.plugin.bracketeer2.pluginName">
+                  variable="bracketeer3.pluginName">
                <not>
                   <equals
                         value="">
@@ -144,11 +144,11 @@
          </activeWhen>
       </handler>
       <handler
-            class="me.glindholm.plugin.bracketeer2.commands.BracketeerToggleCommandHendler"
-            commandId="me.glindholm.plugin.bracketeer2.commands.EnableHintsInEditor">
+            class="bracketeer3.commands.BracketeerToggleCommandHendler"
+            commandId="bracketeer3.commands.EnableHintsInEditor">
          <activeWhen>
             <with
-                  variable="me.glindholm.plugin.bracketeer2.pluginName">
+                  variable="bracketeer3.pluginName">
                <not>
                   <equals
                         value="">
@@ -161,9 +161,9 @@
    <extension
          point="org.eclipse.ui.services">
       <sourceProvider
-            provider="me.glindholm.plugin.bracketeer2.commands.SourceProvider">
+            provider="bracketeer3.commands.SourceProvider">
          <variable
-               name="me.glindholm.plugin.bracketeer2.pluginName"
+               name="bracketeer3.pluginName"
                priorityLevel="workbench">
          </variable>
       </sourceProvider>
@@ -171,28 +171,28 @@
    <extension
          point="org.eclipse.ui.keywords">
       <keyword
-            id="me.glindholm.plugin.bracketeer2.keywords.bracketHighlighting"
+            id="bracketeer3.keywords.bracketHighlighting"
             label="%page.highlight.keyword">
       </keyword>
       <keyword
-            id="me.glindholm.plugin.bracketeer2.keywords.hints"
+            id="bracketeer3.keywords.hints"
             label="%page.hints.keyword">
       </keyword>
       <keyword
-            id="me.glindholm.plugin.bracketeer2.keywords.main"
+            id="bracketeer3.keywords.main"
             label="%page.main.keyword">
       </keyword>
    </extension>
    <extension
          point="org.eclipse.ui.bindings">
       <key
-            commandId="me.glindholm.plugin.bracketeer2.commands.EnableSurroundingBrackets"
+            commandId="bracketeer3.commands.EnableSurroundingBrackets"
             contextId="org.eclipse.ui.textEditorScope"
             schemeId="org.eclipse.ui.defaultAcceleratorConfiguration"
             sequence="CTRL+[ CTRL+S">
       </key>
       <key
-            commandId="me.glindholm.plugin.bracketeer2.commands.EnableHintsInEditor"
+            commandId="bracketeer3.commands.EnableHintsInEditor"
             contextId="org.eclipse.ui.textEditorScope"
             schemeId="org.eclipse.ui.defaultAcceleratorConfiguration"
             sequence="CTRL+[ CTRL+H">
@@ -202,11 +202,11 @@
          point="org.eclipse.help.contexts">
       <contexts
             file="context.xml"
-            plugin="me.glindholm.plugin.bracketeer2.core">
+            plugin="bracketeer3.core">
       </contexts>
    </extension>
    <extension
-         id="me.glindholm.plugin.bracketeer2.unmatchedBracket.marker"
+         id="bracketeer3.unmatchedBracket.marker"
          name="%missingPairMarker.label"
          point="org.eclipse.core.resources.markers">
    </extension>
@@ -214,35 +214,35 @@
          point="org.eclipse.ui.editors.annotationTypes">
       <type
             markerSeverity="1"
-            markerType="me.glindholm.plugin.bracketeer2.unmatchedBracket.marker"
-            name="me.glindholm.plugin.bracketeer2.unmatchedBracket.annotation"
+            markerType="bracketeer3.unmatchedBracket.marker"
+            name="bracketeer3.unmatchedBracket.annotation"
             super="org.eclipse.ui.workbench.texteditor.error">
       </type>
    </extension>
    <extension
          point="org.eclipse.ui.editors.markerAnnotationSpecification">
       <specification
-            annotationType="me.glindholm.plugin.bracketeer2.unmatchedBracket.annotation"
-            colorPreferenceKey="me.glindholm.plugin.bracketeer2.unmatchedBracket.annotation.color"
+            annotationType="bracketeer3.unmatchedBracket.annotation"
+            colorPreferenceKey="bracketeer3.unmatchedBracket.annotation.color"
             colorPreferenceValue="250,0,0"
             contributesToHeader="false"
             highlightPreferenceValue="false"
             includeOnPreferencePage="true"
             isGoToNextNavigationTarget="false"
-            isGoToNextNavigationTargetKey="me.glindholm.plugin.bracketeer2.unmatchedBracket.annotation.goToNext"
+            isGoToNextNavigationTargetKey="bracketeer3.unmatchedBracket.annotation.goToNext"
             isGoToPreviousNavigationTarget="false"
-            isGoToPreviousNavigationTargetKey="me.glindholm.plugin.bracketeer2.unmatchedBracket.annotation.goToPrev"
+            isGoToPreviousNavigationTargetKey="bracketeer3.unmatchedBracket.annotation.goToPrev"
             label="%missingPairMarker.label"
-            overviewRulerPreferenceKey="me.glindholm.plugin.bracketeer2.unmatchedBracket.annotation.overviewRuler"
+            overviewRulerPreferenceKey="bracketeer3.unmatchedBracket.annotation.overviewRuler"
             overviewRulerPreferenceValue="true"
             presentationLayer="1"
             showInNextPrevDropdownToolbarAction="false"
-            showInNextPrevDropdownToolbarActionKey="me.glindholm.plugin.bracketeer2.unmatchedBracket.annotation.showInNextPrev"
+            showInNextPrevDropdownToolbarActionKey="bracketeer3.unmatchedBracket.annotation.showInNextPrev"
             symbolicIcon="error"
-            textPreferenceKey="me.glindholm.plugin.bracketeer2.unmatchedBracket.annotation.text"
+            textPreferenceKey="bracketeer3.unmatchedBracket.annotation.text"
             textPreferenceValue="false"
             textStylePreferenceValue="NONE"
-            verticalRulerPreferenceKey="me.glindholm.plugin.bracketeer2.unmatchedBracket.annotation.verticalRuler"
+            verticalRulerPreferenceKey="bracketeer3.unmatchedBracket.annotation.verticalRuler"
             verticalRulerPreferenceValue="true">
       </specification>
    </extension>

@@ -2,9 +2,9 @@
 <?eclipse version="3.4"?>
 <plugin>
    <extension
-         point="me.glindholm.plugin.bracketeer2.processorsFactory">
+         point="bracketeer3.processorsFactory">
       <BracketeerProcessorsFactory
-            class="me.glindholm.plugin.bracketeer2.cdt.BracketeerProcessorsFactory"
+            class="bracketeer3.cdt.BracketeerProcessorsFactory"
             name="CDT"
             supportedBrackets="()[]&lt;&gt;{}">
          <Hint
