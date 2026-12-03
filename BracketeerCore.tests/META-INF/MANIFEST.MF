@@ -1,0 +1,8 @@
+Manifest-Version: 1.0
+Bundle-ManifestVersion: 2
+Bundle-Name: Bracketeer3 Core Tests
+Bundle-SymbolicName: bracketeer3.core.tests
+Bundle-Version: 1.0.0.qualifier
+Fragment-Host: bracketeer3.core
+Bundle-RequiredExecutionEnvironment: JavaSE-21
+Import-Package: org.junit.jupiter.api;version="5.10.0"

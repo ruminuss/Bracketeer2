@@ -36,5 +36,35 @@ jobs:
       - name: Show versions
         run: mvn -v
 
+      - name: Install xvfb
+        run: sudo apt-get update && sudo apt-get install -y xvfb
+
       - name: Build
-        run: mvn -B clean verify
+        run: xvfb-run -a mvn -B clean verify
+
+      - name: Check surefire reports
+        run: |
+          status=0
+          for b in BracketeerCore.tests BracketeerJDT.tests BracketeerCDT.tests; do
+            dir="$b/target/surefire-reports"
+            if ! ls "$dir"/TEST-*.xml >/dev/null 2>&1; then
+              echo "::error::No surefire report in $dir"
+              status=1
+              continue
+            fi
+            tests=$(cat "$dir"/TEST-*.xml | grep -o '<testsuite [^>]*' | grep -o ' tests="[0-9]*"' | grep -o '[0-9]*' | awk '{s+=$1} END {print s+0}')
+            echo "$b: tests=$tests"
+            if [ "${tests:-0}" -lt 1 ]; then
+              echo "::error::$b ran no tests"
+              status=1
+            fi
+          done
+          exit $status
+
+      - name: Upload surefire reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: surefire-reports
+          path: '**/target/surefire-reports/**'
+          if-no-files-found: warn

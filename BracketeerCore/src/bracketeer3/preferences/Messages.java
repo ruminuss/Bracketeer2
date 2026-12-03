@@ -64,6 +64,7 @@ public class Messages extends NLS {
     public static String HintsPrefPage_HintHoverMaxLen;
     public static String HintsPrefPage_grpHintsConfiguration_text;
     public static String HintsPrefPage_OverrideMaxLength;
+    public static String UpstreamConflict_text;
     static {
         // initialize resource bundle
         NLS.initializeMessages(BUNDLE_NAME, Messages.class);
