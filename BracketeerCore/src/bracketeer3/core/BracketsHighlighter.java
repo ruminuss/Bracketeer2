@@ -202,7 +202,9 @@ implements CaretListener, Listener, PaintListener, IDisposable, IPainter, IProce
             final IDocumentProvider provider = editor.getDocumentProvider();
             _annotationModel = provider.getAnnotationModel(editor.getEditorInput());
         }
-        _unmatchedAnnotations = new UnmatchedBracketAnnotations(_resource, _annotationModel, doc);
+        // older versions marked unmatched brackets with resource markers; drop any that are left
+        UnmatchedBracketAnnotations.deleteLegacyMarkers(_resource);
+        _unmatchedAnnotations = new UnmatchedBracketAnnotations(_annotationModel, doc);
 
         _processing = DocumentProcessingFactory.create(doc, processor, _display);
         _processing.addListener(this);

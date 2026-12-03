@@ -24,56 +24,83 @@ import org.eclipse.jface.text.Position;
 import org.eclipse.jface.text.source.Annotation;
 import org.eclipse.jface.text.source.IAnnotationModel;
 import org.eclipse.jface.text.source.IAnnotationModelExtension;
-import org.eclipse.ui.texteditor.SimpleMarkerAnnotation;
 
 import bracketeer3.Activator;
 
 /**
- * Shows the unmatched brackets of one editor in its annotation model (rulers).
+ * Shows the unmatched brackets of one editor in its annotation model (rulers). UI thread only.
  * <p>
- * Moved out of {@link BracketsHighlighter} unchanged: every update creates a marker per unmatched bracket and never
- * deletes the old markers, and {@link #dispose()} leaves the annotations in the model (REVIEW.md Core-9).
+ * Plain {@link Annotation}s of type {@link #ANNOTATION_TYPE}; no resource markers (REVIEW.md Core-9). The rulers and
+ * the Annotations preference entry come from the {@code markerAnnotationSpecification} of that type.
  */
 public class UnmatchedBracketAnnotations {
+    /** Marker type that older versions created for every unmatched bracket; only deleted now. */
     static final String MARKER_TYPE = "bracketeer3.unmatchedBracket.marker"; //$NON-NLS-1$
     static final String ANNOTATION_TYPE = "bracketeer3.unmatchedBracket.annotation"; //$NON-NLS-1$
 
-    private final IResource _resource;
     private final IAnnotationModel _annotationModel;
     private final IDocument _doc;
     private Map<Annotation, Position> _annotationMap;
 
-    public UnmatchedBracketAnnotations(final IResource resource, final IAnnotationModel model, final IDocument doc) {
-        _resource = resource;
+    /**
+     * @param model
+     *            the editor's annotation model; null shows nothing
+     */
+    public UnmatchedBracketAnnotations(final IAnnotationModel model, final IDocument doc) {
         _annotationModel = model;
         _doc = doc;
         _annotationMap = new HashMap<>();
     }
 
+    /**
+     * Deletes the markers older versions left on the resource. Never throws: a failure is logged.
+     *
+     * @param resource
+     *            may be null (nothing to do)
+     */
+    public static void deleteLegacyMarkers(final IResource resource) {
+        if (resource == null) {
+            return;
+        }
+        try {
+            final IMarker[] old = resource.findMarkers(MARKER_TYPE, false, IResource.DEPTH_ZERO);
+            if (old.length > 0) {
+                resource.deleteMarkers(MARKER_TYPE, false, IResource.DEPTH_ZERO);
+            }
+        } catch (final CoreException | RuntimeException e) {
+            Activator.log(e);
+        }
+    }
+
     /** Replaces the shown annotations with one per given position (an unmatched bracket). */
     public void update(final List<Position> unmatched) {
-        final Map<Annotation, Position> newMap = new HashMap<>();
-        if (_resource != null) {
-            for (final Position pos : unmatched) {
-                try {
-                    final IMarker marker = _resource.createMarker(MARKER_TYPE);
-
-                    final SimpleMarkerAnnotation ma = new SimpleMarkerAnnotation(ANNOTATION_TYPE, marker);
-
-                    final Position newPos = new Position(pos.getOffset());
-                    newMap.put(ma, newPos);
-                } catch (final CoreException e) {
-                    Activator.log(e);
-                }
-            }
+        if (_annotationModel == null) {
+            return;
         }
+        final Map<Annotation, Position> newMap = new HashMap<>();
+        for (final Position pos : unmatched) {
+            newMap.put(new Annotation(ANNOTATION_TYPE, false, null), new Position(pos.getOffset()));
+        }
+        replace(newMap);
+    }
 
+    /** Removes every annotation this object added. */
+    public void dispose() {
+        if (_annotationModel == null) {
+            return;
+        }
+        replace(new HashMap<>());
+    }
+
+    private void replace(final Map<Annotation, Position> newMap) {
         final Set<Annotation> oldKeySet = _annotationMap.keySet();
-        if (!oldKeySet.isEmpty() || !newMap.isEmpty()) {
-            _annotationModel.connect(_doc);
-
-            if (_annotationModel instanceof IAnnotationModelExtension) {
-                ((IAnnotationModelExtension) _annotationModel).replaceAnnotations(oldKeySet.toArray(new Annotation[oldKeySet.size()]), newMap);
+        if (oldKeySet.isEmpty() && newMap.isEmpty()) {
+            return;
+        }
+        _annotationModel.connect(_doc);
+        try {
+            if (_annotationModel instanceof final IAnnotationModelExtension extension) {
+                extension.replaceAnnotations(oldKeySet.toArray(new Annotation[oldKeySet.size()]), newMap);
             } else {
                 for (final Annotation annotation : oldKeySet) {
                     _annotationModel.removeAnnotation(annotation);
@@ -82,14 +109,9 @@ public class UnmatchedBracketAnnotations {
                     _annotationModel.addAnnotation(mapEntry.getKey(), mapEntry.getValue());
                 }
             }
-
             _annotationMap = newMap;
+        } finally {
             _annotationModel.disconnect(_doc);
         }
-    }
-
-    /** Does nothing yet: the old behaviour leaves the annotations in the model (Core-9). */
-    public void dispose() {
-        // intentionally empty: the old behaviour (Core-9)
     }
 }

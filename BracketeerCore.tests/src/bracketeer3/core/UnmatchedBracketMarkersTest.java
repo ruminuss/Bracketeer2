@@ -10,6 +10,7 @@
  *******************************************************************************/
 package bracketeer3.core;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import java.io.ByteArrayInputStream;
@@ -29,7 +30,6 @@ import org.eclipse.jface.text.source.AnnotationModel;
 import org.eclipse.jface.text.source.IAnnotationModel;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import bracketeer3.testutil.ErrorLogGuard;
@@ -55,7 +55,7 @@ public class UnmatchedBracketMarkersTest {
         _file.create(new ByteArrayInputStream(TEXT.getBytes(StandardCharsets.UTF_8)), true, null);
         _doc = new Document(TEXT);
         _model = new AnnotationModel();
-        _annotations = new UnmatchedBracketAnnotations(_file, _model, _doc);
+        _annotations = new UnmatchedBracketAnnotations(_model, _doc);
     }
 
     @AfterEach
@@ -79,18 +79,21 @@ public class UnmatchedBracketMarkersTest {
         return n;
     }
 
+    private int markerCount() throws CoreException {
+        return _file.findMarkers(UnmatchedBracketAnnotations.MARKER_TYPE, false, IResource.DEPTH_ZERO).length;
+    }
+
     @Test
-    @Tag("old-code-fails")
-    void markerCountEqualsUnmatchedAfterFiftyUpdates() throws CoreException {
+    void annotationCountEqualsUnmatchedAfterFiftyUpdates() throws CoreException {
         for (int i = 0; i < 50; i++) {
             _annotations.update(List.of(new Position(0, 1)));
         }
 
-        assertEquals(1, _file.findMarkers("bracketeer3.unmatchedBracket.marker", false, IResource.DEPTH_ZERO).length); //$NON-NLS-1$
+        assertEquals(1, annotationCount(), "annotations"); //$NON-NLS-1$
+        assertEquals(0, markerCount(), "markers"); //$NON-NLS-1$
     }
 
     @Test
-    @Tag("old-code-fails")
     void disposeRemovesAnnotations() {
         _annotations.update(List.of(new Position(0, 1)));
         assertEquals(1, annotationCount(), "before dispose"); //$NON-NLS-1$
@@ -98,5 +101,25 @@ public class UnmatchedBracketMarkersTest {
         _annotations.dispose();
 
         assertEquals(0, annotationCount(), "after dispose"); //$NON-NLS-1$
+    }
+
+    @Test
+    void nullAnnotationModelIsIgnored() {
+        final UnmatchedBracketAnnotations noModel = new UnmatchedBracketAnnotations(null, _doc);
+
+        assertDoesNotThrow(() -> noModel.update(List.of(new Position(0, 1))));
+        assertDoesNotThrow(noModel::dispose);
+    }
+
+    @Test
+    void deleteLegacyMarkersRemovesOldMarkers() throws CoreException {
+        _file.createMarker(UnmatchedBracketAnnotations.MARKER_TYPE);
+        _file.createMarker(UnmatchedBracketAnnotations.MARKER_TYPE);
+        assertEquals(2, markerCount(), "before"); //$NON-NLS-1$
+
+        UnmatchedBracketAnnotations.deleteLegacyMarkers(_file);
+
+        assertEquals(0, markerCount(), "after"); //$NON-NLS-1$
+        assertDoesNotThrow(() -> UnmatchedBracketAnnotations.deleteLegacyMarkers(null));
     }
 }

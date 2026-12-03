@@ -11,6 +11,7 @@
 package bracketeer3.core;
 
 import java.lang.reflect.Method;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -41,6 +42,8 @@ import bracketeer3.commands.SourceProvider;
 public class PartListener implements IWindowListener, IPartListener2 {
     private static PartListener sInstance = new PartListener();
     private boolean fInstalled;
+    private IWorkbench fWorkbench;
+    private IActiveProcessorListener fSourceProviderListener;
     private final Collection<IWorkbenchWindow> fWindows = new HashSet<>();
     private final HashMap<IWorkbenchPart, BracketsHighlighter> _activeMap;
     private final ProcessorsRegistry _processorsRegistry;
@@ -58,8 +61,7 @@ public class PartListener implements IWindowListener, IPartListener2 {
 
     /**
      * Repeated calls are no-ops. Call on the UI thread.
-     * uninstall() does not undo everything this registers (window listener, source provider listener),
-     * so installing again after uninstall() is not supported.
+     * Installing again after {@link #uninstall()} is supported: uninstall() undoes everything this registers.
      */
     public synchronized void install() {
         if (fInstalled) {
@@ -74,7 +76,9 @@ public class PartListener implements IWindowListener, IPartListener2 {
         final ISourceProviderService srcService = workbench.getService(ISourceProviderService.class);
         final ISourceProvider src = srcService.getSourceProvider(SourceProvider.PLUGIN_NAME);
         fInstalled = true;
-        m_listeners.add((IActiveProcessorListener) src);
+        fWorkbench = workbench;
+        fSourceProviderListener = (IActiveProcessorListener) src;
+        m_listeners.add(fSourceProviderListener);
 
         // listen for new windows
         workbench.addWindowListener(this);
@@ -96,10 +100,50 @@ public class PartListener implements IWindowListener, IPartListener2 {
 
     }
 
+    /**
+     * Undoes {@link #install()}: stops listening to the workbench and its windows and disposes every highlighter.
+     * Repeated calls are no-ops. Call on the UI thread.
+     */
     public synchronized void uninstall() {
+        if (!fInstalled) {
+            return;
+        }
         fInstalled = false;
-        for (final IWorkbenchWindow window : fWindows) {
-            unregister(window);
+
+        if (fWorkbench != null) {
+            try {
+                fWorkbench.removeWindowListener(this);
+            } catch (final RuntimeException e) {
+                Activator.log(e);
+            }
+            fWorkbench = null;
+        }
+        // unregister() removes the window from fWindows
+        for (final IWorkbenchWindow window : new ArrayList<>(fWindows)) {
+            try {
+                unregister(window);
+            } catch (final RuntimeException e) {
+                Activator.log(e);
+            }
+        }
+        fWindows.clear();
+
+        if (fSourceProviderListener != null) {
+            m_listeners.remove(fSourceProviderListener);
+            fSourceProviderListener = null;
+        }
+
+        final List<BracketsHighlighter> highlighters;
+        synchronized (_activeMap) {
+            highlighters = new ArrayList<>(_activeMap.values());
+            _activeMap.clear();
+        }
+        for (final BracketsHighlighter highlighter : highlighters) {
+            try {
+                highlighter.dispose();
+            } catch (final RuntimeException e) {
+                Activator.log(e);
+            }
         }
     }
 
@@ -205,7 +249,7 @@ public class PartListener implements IWindowListener, IPartListener2 {
 
             hook(editorPart, viewer);
         } catch (final Exception err) {
-            err.printStackTrace();
+            Activator.log(err);
         }
     }
 
@@ -218,7 +262,7 @@ public class PartListener implements IWindowListener, IPartListener2 {
 
             unhook(part);
         } catch (final Exception err) {
-            err.printStackTrace();
+            Activator.log(err);
         }
     }
 
@@ -322,6 +366,13 @@ public class PartListener implements IWindowListener, IPartListener2 {
             if (Activator.DEBUG) {
                 Activator.trace(String.format("Parts active = %1$d", _activeMap.size())); //$NON-NLS-1$
             }
+        }
+    }
+
+    /** Whether a highlighter is attached to the given part. For tests. */
+    public boolean isHooked(final IWorkbenchPart part) {
+        synchronized (_activeMap) {
+            return _activeMap.containsKey(part);
         }
     }
 

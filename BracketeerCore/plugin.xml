@@ -206,15 +206,8 @@
       </contexts>
    </extension>
    <extension
-         id="bracketeer3.unmatchedBracket.marker"
-         name="%missingPairMarker.label"
-         point="org.eclipse.core.resources.markers">
-   </extension>
-   <extension
          point="org.eclipse.ui.editors.annotationTypes">
       <type
-            markerSeverity="1"
-            markerType="bracketeer3.unmatchedBracket.marker"
             name="bracketeer3.unmatchedBracket.annotation"
             super="org.eclipse.ui.workbench.texteditor.error">
       </type>
