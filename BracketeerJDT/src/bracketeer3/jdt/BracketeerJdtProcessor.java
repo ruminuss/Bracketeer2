@@ -10,13 +10,7 @@
  *******************************************************************************/
 package bracketeer3.jdt;
 
-import org.eclipse.core.runtime.NullProgressMonitor;
-import org.eclipse.jdt.core.ITypeRoot;
-import org.eclipse.jdt.core.JavaModelException;
-import org.eclipse.jdt.core.dom.AST;
-import org.eclipse.jdt.core.dom.ASTParser;
 import org.eclipse.jdt.core.dom.CompilationUnit;
-import org.eclipse.jdt.ui.JavaUI;
 import org.eclipse.jface.text.BadLocationException;
 import org.eclipse.jface.text.IDocument;
 import org.eclipse.ui.IEditorPart;
@@ -29,7 +23,7 @@ public class BracketeerJdtProcessor extends BracketeerProcessor {
     private final AstSupplier _astSupplier;
 
     protected BracketeerJdtProcessor(final IEditorPart part, final IDocument doc) {
-        this(doc, typeRootSupplier(JavaUI.getEditorInputTypeRoot(part.getEditorInput())));
+        this(doc, new EditorAstSupplier(part));
     }
 
     BracketeerJdtProcessor(final IDocument doc, final AstSupplier astSupplier) {
@@ -37,27 +31,9 @@ public class BracketeerJdtProcessor extends BracketeerProcessor {
         _astSupplier = astSupplier;
     }
 
-    /** Parses the given type root (no statements recovery); null if there is no type root or no source. */
-    private static AstSupplier typeRootSupplier(final ITypeRoot typeRoot) {
-        return (doc, monitor) -> {
-            if (typeRoot == null) {
-                return null;
-            }
-
-            // can happen if this is a "classFile" without attached source...
-            try {
-                if (typeRoot.getSource() == null) {
-                    return null;
-                }
-            } catch (final JavaModelException e) {
-                return null;
-            }
-
-            final ASTParser astp = ASTParser.newParser(AST.getJLSLatest());
-            astp.setSource(typeRoot);
-            astp.setResolveBindings(false);
-            return (CompilationUnit) astp.createAST(monitor);
-        };
+    /** The AST supplier, for tests. */
+    AstSupplier astSupplier() {
+        return _astSupplier;
     }
 
     @Override
@@ -79,7 +55,7 @@ public class BracketeerJdtProcessor extends BracketeerProcessor {
     }
 
     private void processAst(final IDocument doc, final IBracketeerProcessingContainer container) {
-        final CompilationUnit cu = _astSupplier.get(doc, new NullProgressMonitor());
+        final CompilationUnit cu = _astSupplier.get(doc, new CancelMonitor(_cancelProcessing));
         if (cu == null) {
             return;
         }
