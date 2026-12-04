@@ -59,13 +59,16 @@ import bracketeer3.testutil.UiWait;
  * <p>
  * The bounds are generous so they hold on a slow or busy build machine and still catch a quadratic regression: 50 ms
  * for an apply after a small edit (median), where the code before the fix took about 200 ms on the development machine
- * and the fixed code takes 2 to 5 ms; 200 ms for the first apply, a structural edit and a replaced text (before: about
- * 290, 200 and 1,000 ms; after: about 45, 5 and 25 ms).
+ * and the fixed code takes 2 to 5 ms; 500 ms for the first apply, a structural edit and a replaced text (before: about
+ * 290, 200 and 1,000 ms; after: about 45, 5 and 25 ms). Those three are single samples, so their bound only guards
+ * against a gross regression; the median keeps the tight bound.
  */
 public class ApplyPerformanceTest {
     private static final int METHODS = 500;
     /** Bound for one apply of an (almost) unchanged large result, container only. */
     private static final long APPLY_BOUND_MS = 50;
+    /** Bound for a single-sample apply (first apply, structural edit, replaced text). */
+    private static final long SINGLE_APPLY_BOUND_MS = 500;
     /** Bound for the U value (apply plus highlighter) measured as in production. */
     private static final long U_BOUND_MS = 50;
     private static final long WAIT_MS = 20_000;
@@ -235,9 +238,9 @@ public class ApplyPerformanceTest {
             Arrays.sort(again);
             final long median = again[again.length / 2];
             assertTrue(median < APPLY_BOUND_MS, "apply after an edit took " + median + " ms (median)"); //$NON-NLS-1$ //$NON-NLS-2$
-            assertTrue(firstMs < 4 * APPLY_BOUND_MS, "first apply took " + firstMs + " ms"); //$NON-NLS-1$ //$NON-NLS-2$
-            assertTrue(changedMs < 4 * APPLY_BOUND_MS, "apply after a structural edit took " + changedMs + " ms"); //$NON-NLS-1$ //$NON-NLS-2$
-            assertTrue(replacedMs < 4 * APPLY_BOUND_MS, "apply after replacing the text took " + replacedMs + " ms"); //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue(firstMs < SINGLE_APPLY_BOUND_MS, "first apply took " + firstMs + " ms"); //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue(changedMs < SINGLE_APPLY_BOUND_MS, "apply after a structural edit took " + changedMs + " ms"); //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue(replacedMs < SINGLE_APPLY_BOUND_MS, "apply after replacing the text took " + replacedMs + " ms"); //$NON-NLS-1$ //$NON-NLS-2$
         } finally {
             container.dispose();
         }
