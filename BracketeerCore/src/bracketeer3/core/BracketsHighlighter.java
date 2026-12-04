@@ -466,6 +466,12 @@ implements CaretListener, Listener, PaintListener, IDisposable, IPainter, IProce
 
     @Override
     public void configurationUpdated() {
+        if (Display.getCurrent() != _display) {
+            if (!_display.isDisposed()) {
+                _display.asyncExec(this::configurationUpdated);
+            }
+            return;
+        }
         m_hyperlinkModifiers = _conf.getGeneralConfiguration().getHyperlinkModifiers();
 
         boolean updated = false;
@@ -717,12 +723,12 @@ implements CaretListener, Listener, PaintListener, IDisposable, IPainter, IProce
         /* excluding... */
         final String includedPairs = _conf.getPairConfiguration().getSurroundingPairsToInclude();
         final Iterator<BracketsPair> it = listOfPairs.iterator();
-        while (it.hasNext()) {
+        outer: while (it.hasNext()) {
             final BracketsPair pair = it.next();
             for (final SingleBracket br : pair.getBrackets()) {
                 if (includedPairs.indexOf(br.getChar()) == -1) {
                     it.remove();
-                    break;
+                    continue outer;
                 }
             }
 

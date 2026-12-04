@@ -356,4 +356,36 @@ public class DocumentProcessingTest {
 
         assertEquals(1, _guard.errors(), () -> "logged problems: " + _guard.notAllowed()); //$NON-NLS-1$
     }
+
+    /** A failure of a run that an edit overtook is not a failure: the next run decides (Minor 3 of the final review). */
+    @Test
+    void failureOfOvertakenRunIsNotLogged() throws BadLocationException {
+        _doc = new Document("(a)"); //$NON-NLS-1$
+        final java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+        _fake = new FakeProcessor(_doc, FakeProcessor.Mode.NORMAL) {
+            @Override
+            public void processDocument(final org.eclipse.jface.text.IDocument doc,
+                    final bracketeer3.common.IBracketeerProcessingContainer container) {
+                // only the second run fails, after the hold
+                setMode(calls.incrementAndGet() == 2 ? Mode.THROW : Mode.NORMAL);
+                super.processDocument(doc, container);
+            }
+        };
+        _p = DocumentProcessingFactory.create(_doc, _fake, _display);
+        _rec = new Recorder();
+        _p.addListener(_rec);
+        _p.start();
+        awaitProcessed("0,2"); //$NON-NLS-1$
+
+        _fake.holdNextRun();
+        _doc.replace(3, 0, "x"); //$NON-NLS-1$
+        awaitEntered(2);
+        _doc.replace(4, 0, "y"); //$NON-NLS-1$ overtakes the held run
+        _fake.release();
+        await("the third run", () -> _fake.runs.get() >= 3); //$NON-NLS-1$
+        UiWait.pump(_display, 1000);
+
+        assertEquals(0, _guard.errors(), () -> "logged problems: " + _guard.notAllowed()); //$NON-NLS-1$
+        assertEquals(List.of("0,2"), pairs()); //$NON-NLS-1$
+    }
 }

@@ -173,8 +173,10 @@ public class Popup implements IDisposable, PaintListener {
 
     @Override
     public void dispose() {
-        _shell.close();
-        _shell.dispose();
+        if (!_shell.isDisposed()) {
+            _shell.close();
+            _shell.dispose();
+        }
     }
 
     @Override

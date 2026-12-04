@@ -156,6 +156,9 @@ final class JobDocumentProcessing implements IDocumentProcessing, IDocumentListe
         if (_disposed) {
             return;
         }
+        if (failure != null && _generation.get() != g) {
+            return; // overtaken by a change (it may have read a half-edited document); the next run decides
+        }
 
         if (failure == null && completed) {
             _failureLogged = false;

@@ -233,4 +233,27 @@ public class BracketsHighlighterTest {
             _highlighter.dispose();
         });
     }
+
+    /**
+     * A pair that has a bracket outside "pairs to include" and is also too short used to be removed twice from the
+     * iterator (IllegalStateException, logged on every apply).
+     */
+    @Test
+    void excludedAndShortPairIsFilteredOnce() {
+        final IPreferenceStore store = Activator.getDefault().getPreferenceStore();
+        final String key = PreferencesConstants.preferencePath(PROCESSOR) + PreferencesConstants.Surrounding.ShowBrackets;
+        store.setValue(key, "[]"); //$NON-NLS-1$ "(" and ")" are not included
+        try {
+            create("()"); //$NON-NLS-1$
+            assertTrue(init(), "Init on a SourceViewer"); //$NON-NLS-1$
+            _viewer.getTextWidget().setCaretOffset(1);
+            assertTrue(UiWait.waitUntil(_display, () -> _fake.runs.get() >= 1, WAIT_MS), "processing started"); //$NON-NLS-1$
+            UiWait.pump(_display, 1000);
+
+            assertEquals(List.of(), _highlighter.surroundingPairsForTest());
+            // a logged problem fails the test in tearDown
+        } finally {
+            store.setToDefault(key);
+        }
+    }
 }
