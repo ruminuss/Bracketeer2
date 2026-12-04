@@ -10,10 +10,10 @@
  *******************************************************************************/
 package bracketeer3.jdt;
 
-import java.util.EmptyStackException;
+import java.util.ArrayDeque;
+import java.util.Deque;
 import java.util.Iterator;
 import java.util.List;
-import java.util.Stack;
 import java.util.StringJoiner;
 
 import org.eclipse.jdt.core.dom.ASTNode;
@@ -25,11 +25,14 @@ import org.eclipse.jdt.core.dom.DoStatement;
 import org.eclipse.jdt.core.dom.EnhancedForStatement;
 import org.eclipse.jdt.core.dom.ForStatement;
 import org.eclipse.jdt.core.dom.IfStatement;
+import org.eclipse.jdt.core.dom.Initializer;
+import org.eclipse.jdt.core.dom.LambdaExpression;
 import org.eclipse.jdt.core.dom.MethodDeclaration;
 import org.eclipse.jdt.core.dom.ParameterizedType;
 import org.eclipse.jdt.core.dom.SingleVariableDeclaration;
 import org.eclipse.jdt.core.dom.Statement;
 import org.eclipse.jdt.core.dom.SwitchCase;
+import org.eclipse.jdt.core.dom.SwitchExpression;
 import org.eclipse.jdt.core.dom.SwitchStatement;
 import org.eclipse.jdt.core.dom.SynchronizedStatement;
 import org.eclipse.jdt.core.dom.Type;
@@ -45,14 +48,18 @@ import bracketeer3.common.IBracketeerProcessingContainer;
 import bracketeer3.common.IHintConfiguration;
 import bracketeer3.common.MutableBool;
 
+/**
+ * Adds the closing bracket hints and the {@code <>} pairs of a Java AST. The AST may be the editor's shared AST,
+ * so the visitor only reads it. Items whose positions do not fit the document are skipped, not cancelled.
+ */
 public class ClosingBracketHintVisitor extends ASTVisitor {
 
     class ScopeInfo {
         public String _str;
         public int _offset;
-        public Statement _statement;
+        public ASTNode _statement;
 
-        public ScopeInfo(final String str, final int offset, final Statement statement) {
+        public ScopeInfo(final String str, final int offset, final ASTNode statement) {
             _str = str;
             _offset = offset;
             _statement = statement;
@@ -71,7 +78,11 @@ public class ClosingBracketHintVisitor extends ASTVisitor {
     IBracketeerProcessingContainer _container;
     IHintConfiguration _hintConf;
     IDocument _doc;
-    Stack<ScopeInfo> _scopeStack;
+    /**
+     * One scope stack per method, lambda and initializer body (innermost on top), so that a body nested in a
+     * loop neither sees nor clears the scopes of the code around it.
+     */
+    final Deque<Deque<ScopeInfo>> _scopeStacks;
 
     public ClosingBracketHintVisitor(final IBracketeerProcessingContainer container, final IDocument doc, final MutableBool cancelProcessing,
             final IHintConfiguration hintConf) {
@@ -80,34 +91,75 @@ public class ClosingBracketHintVisitor extends ASTVisitor {
         _doc = doc;
         _hintConf = hintConf;
 
-        _scopeStack = new Stack<>();
+        _scopeStacks = new ArrayDeque<>();
+        _scopeStacks.push(new ArrayDeque<>());
     }
 
-    private void removeFromStack(final Statement node) {
-        try {
-            ScopeInfo scope;
-            if (node instanceof SwitchStatement) {
-                scope = _scopeStack.peek();
-                if (scope._statement instanceof SwitchCase) {
-                    _scopeStack.pop();
-                }
-            }
+    /** The scope stack of the innermost method, lambda or initializer body. */
+    private Deque<ScopeInfo> scopes() {
+        return _scopeStacks.peek();
+    }
 
-            scope = _scopeStack.pop();
-            if (!scope._statement.getClass().equals(node.getClass())) {
-                if (Activator.DEBUG) {
-                    Activator.log("Lost track of scope. Expected:" + scope._statement + //$NON-NLS-1$
-                            " but was:" + node); //$NON-NLS-1$
-                }
-            }
-        } catch (final EmptyStackException e) {
-            if (Activator.DEBUG) {
-                Activator.log(e);
-            }
+    private void pushScope(final String str, final int offset, final ASTNode node) {
+        scopes().push(new ScopeInfo(str, offset, node));
+    }
+
+    private void enterBody() {
+        _scopeStacks.push(new ArrayDeque<>());
+    }
+
+    private void leaveBody() {
+        if (_scopeStacks.size() > 1) {
+            _scopeStacks.pop();
         }
     }
 
-    private void addBrackets(final ParameterizedType node) throws BadLocationException {
+    private void removeFromStack(final ASTNode node) {
+        final Deque<ScopeInfo> scopes = scopes();
+        ScopeInfo scope = scopes.peek();
+        if (scope != null && scope._statement instanceof SwitchCase && scope._statement.getParent() == node) {
+            scopes.pop();
+            scope = scopes.peek();
+        }
+
+        if (scope != null && scope._statement == node) {
+            scopes.pop();
+        } else if (Activator.DEBUG) {
+            Activator.log("Lost track of scope. Expected:" + node + //$NON-NLS-1$
+                    " but was:" + (scope == null ? null : scope._statement)); //$NON-NLS-1$
+        }
+    }
+
+    /** Whether {@code start..end} is a non-empty range of characters inside the document. */
+    private boolean isValidRange(final int start, final int end) {
+        return 0 <= start && start <= end && end < _doc.getLength();
+    }
+
+    /** Adds the hint unless its positions do not fit the document. */
+    private void addHint(final String type, final int startLoc, final int endLoc, final String txt) {
+        if (!isValidRange(startLoc, endLoc)) {
+            return;
+        }
+        try {
+            _container.add(new Hint(type, startLoc, endLoc, txt));
+        } catch (final BadLocationException e) {
+            // skip this hint only
+        }
+    }
+
+    /** Adds the pair unless its positions do not fit the document. */
+    private void addPair(final int startLoc, final char open, final int endLoc, final char close) {
+        if (!isValidRange(startLoc, endLoc)) {
+            return;
+        }
+        try {
+            _container.add(new BracketsPair(startLoc, open, endLoc, close));
+        } catch (final BadLocationException e) {
+            // skip this pair only
+        }
+    }
+
+    private void addBrackets(final ParameterizedType node) {
         @SuppressWarnings("unchecked")
         final List<Type> args = node.typeArguments();
         if (args.isEmpty()) {
@@ -118,11 +170,11 @@ public class ClosingBracketHintVisitor extends ASTVisitor {
         final int startLoc = type.getStartPosition() - 1;
         type = args.get(args.size() - 1);
         final int endLoc = type.getStartPosition() + type.getLength();
-        _container.add(new BracketsPair(startLoc, '<', endLoc, '>'));
+        addPair(startLoc, '<', endLoc, '>');
 
     }
 
-    private void addBrackets(final List<TypeParameter> typeParameters) throws BadLocationException {
+    private void addBrackets(final List<TypeParameter> typeParameters) {
         if (typeParameters == null || typeParameters.isEmpty()) {
             return;
         }
@@ -131,16 +183,12 @@ public class ClosingBracketHintVisitor extends ASTVisitor {
         final int startLoc = type.getStartPosition() - 1;
         type = typeParameters.get(typeParameters.size() - 1);
         final int endLoc = type.getStartPosition() + type.getLength();
-        _container.add(new BracketsPair(startLoc, '<', endLoc, '>'));
+        addPair(startLoc, '<', endLoc, '>');
     }
 
     @Override
     public boolean visit(final ParameterizedType node) {
-        try {
-            addBrackets(node);
-        } catch (final BadLocationException e) {
-            _cancelProcessing.set(true);
-        }
+        addBrackets(node);
         return shouldContinue();
     }
 
@@ -149,18 +197,16 @@ public class ClosingBracketHintVisitor extends ASTVisitor {
         /* TODO: specific params: don't show the switch part (only the case argument) */
 
         try {
-            ScopeInfo scope = _scopeStack.peek();
-            if (!(scope._statement instanceof SwitchStatement)) {
-                if (!(scope._statement instanceof SwitchCase)) {
-                    throw new ScopeTraceException("Lost track of stack (in case), found:" + scope._statement); //$NON-NLS-1$
-                }
-
-                _scopeStack.pop();
-                scope = _scopeStack.peek();
+            final ASTNode parent = node.getParent();
+            final Deque<ScopeInfo> scopes = scopes();
+            ScopeInfo scope = scopes.peek();
+            if (scope != null && scope._statement instanceof SwitchCase && scope._statement.getParent() == parent) {
+                scopes.pop();
+                scope = scopes.peek();
             }
 
-            if (!(scope._statement instanceof SwitchStatement)) {
-                throw new ScopeTraceException("Lost track of stack (in case2), found:" + scope._statement); //$NON-NLS-1$
+            if (scope == null || scope._statement != parent) {
+                throw new ScopeTraceException("Lost track of stack (in case), found:" + (scope == null ? null : scope._statement)); //$NON-NLS-1$
             }
 
             String hint = ""; //$NON-NLS-1$
@@ -176,8 +222,8 @@ public class ClosingBracketHintVisitor extends ASTVisitor {
             }
 
             final int startLoc = node.getStartPosition();
-            _scopeStack.push(new ScopeInfo(scope._str + " - " + hint, startLoc, node)); //$NON-NLS-1$
-        } catch (final ScopeTraceException | EmptyStackException e) {
+            pushScope(scope._str + " - " + hint, startLoc, node); //$NON-NLS-1$
+        } catch (final ScopeTraceException e) {
             if (Activator.DEBUG) {
                 Activator.log(e);
             }
@@ -191,7 +237,7 @@ public class ClosingBracketHintVisitor extends ASTVisitor {
         String hint = GetNodeText(node.getExpression());
         final int startLoc = node.getStartPosition();
         hint = "do_while( " + hint + " )"; //$NON-NLS-1$ //$NON-NLS-2$
-        _scopeStack.push(new ScopeInfo(hint, startLoc, node));
+        pushScope(hint, startLoc, node);
         return shouldContinue();
     }
 
@@ -203,54 +249,66 @@ public class ClosingBracketHintVisitor extends ASTVisitor {
 
     @Override
     public boolean visit(final BreakStatement node) {
-        return visitBreak(node);
+        // ignoring break with labels on them
+        if (node.getLabel() == null) {
+            addBreakHint(node, findScope(node, false));
+        }
+        return shouldContinue();
     }
 
     @Override
     public boolean visit(final ContinueStatement node) {
-        return visitBreak(node);
-    }
-
-    private boolean visitBreak(final Statement node) {
-        try {
-            if (_scopeStack.isEmpty()) {
-                throw new ScopeTraceException("break without scope: " + node); //$NON-NLS-1$
-            }
-
-            final ScopeInfo scope = _scopeStack.peek();
-
-            if (node instanceof BreakStatement) {
-                // ignoring break with labels on them
-                if (((BreakStatement) node).getLabel() != null) {
-                    return shouldContinue();
-                }
-            }
-
-            String hintType;
-            if (scope._statement instanceof ForStatement) {
-                hintType = "break-for"; //$NON-NLS-1$
-            } else if (scope._statement instanceof EnhancedForStatement) {
-                hintType = "break-foreach"; //$NON-NLS-1$
-            } else if (scope._statement instanceof WhileStatement) {
-                hintType = "break-while"; //$NON-NLS-1$
-            } else if (scope._statement instanceof DoStatement) {
-                hintType = "break-do"; //$NON-NLS-1$
-            } else if (scope._statement instanceof SwitchCase) {
-                hintType = "break-case"; //$NON-NLS-1$
-            } else {
-                throw new ScopeTraceException("Unexpect scope (" + scope._statement + ") on break/continue:" + node); //$NON-NLS-1$ //$NON-NLS-2$
-            }
-
-            final int endLoc = node.getStartPosition() + node.getLength() - 1;
-            _container.add(new Hint(hintType, scope._offset, endLoc, scope._str));
-        } catch (final ScopeTraceException e) {
-            if (Activator.DEBUG) {
-                Activator.log(e);
-            }
-        } catch (final BadLocationException e) {
-            _cancelProcessing.set(true);
+        // ignoring continue with labels on them
+        if (node.getLabel() == null) {
+            addBreakHint(node, findScope(node, true));
         }
         return shouldContinue();
+    }
+
+    private static boolean isLoop(final ASTNode node) {
+        return node instanceof ForStatement || node instanceof EnhancedForStatement || node instanceof WhileStatement
+                || node instanceof DoStatement;
+    }
+
+    /**
+     * The scope a break or continue leaves: the innermost loop, or for a break also the innermost case of a switch
+     * statement. Null if there is none.
+     */
+    private ScopeInfo findScope(final Statement node, final boolean isContinue) {
+        for (final ScopeInfo scope : scopes()) {
+            if (isLoop(scope._statement)) {
+                return scope;
+            }
+            if (!isContinue && scope._statement instanceof SwitchCase && scope._statement.getParent() instanceof SwitchStatement) {
+                return scope;
+            }
+        }
+        if (Activator.DEBUG) {
+            Activator.log("break/continue without scope: " + node); //$NON-NLS-1$
+        }
+        return null;
+    }
+
+    private void addBreakHint(final Statement node, final ScopeInfo scope) {
+        if (scope == null) {
+            return;
+        }
+
+        final String hintType;
+        if (scope._statement instanceof ForStatement) {
+            hintType = "break-for"; //$NON-NLS-1$
+        } else if (scope._statement instanceof EnhancedForStatement) {
+            hintType = "break-foreach"; //$NON-NLS-1$
+        } else if (scope._statement instanceof WhileStatement) {
+            hintType = "break-while"; //$NON-NLS-1$
+        } else if (scope._statement instanceof DoStatement) {
+            hintType = "break-do"; //$NON-NLS-1$
+        } else {
+            hintType = "break-case"; //$NON-NLS-1$
+        }
+
+        final int endLoc = node.getStartPosition() + node.getLength() - 1;
+        addHint(hintType, scope._offset, endLoc, scope._str);
     }
 
     @SuppressWarnings("unchecked")
@@ -259,19 +317,15 @@ public class ClosingBracketHintVisitor extends ASTVisitor {
         final String hint = node.getName().getIdentifier();
         final int startLoc = node.getName().getStartPosition();
         final int endLoc = node.getStartPosition() + node.getLength() - 1;
-        try {
-            _container.add(new Hint("type", startLoc, endLoc, hint)); //$NON-NLS-1$
-            addBrackets(node.typeParameters());
-        } catch (final BadLocationException e) {
-            _cancelProcessing.set(true);
-        }
+        addHint("type", startLoc, endLoc, hint); //$NON-NLS-1$
+        addBrackets(node.typeParameters());
         return shouldContinue();
     }
 
     @Override
     public boolean visit(final MethodDeclaration node) {
-        // starting a function empties the stack... (which should already be empty on good flow)
-        _scopeStack.clear();
+        // a method body has its own scopes; the ones around it (a loop around a local class) come back at endVisit
+        enterBody();
 
         final StringBuilder hint = new StringBuilder();
         hint.append(node.getName().getIdentifier());
@@ -288,12 +342,38 @@ public class ClosingBracketHintVisitor extends ASTVisitor {
         hint.append(" )"); //$NON-NLS-1$
         final int startLoc = node.getName().getStartPosition();
         final int endLoc = node.getStartPosition() + node.getLength() - 1;
-        try {
-            _container.add(new Hint("function", startLoc, endLoc, hint.toString())); //$NON-NLS-1$
-        } catch (final BadLocationException e) {
-            _cancelProcessing.set(true);
-        }
+        addHint("function", startLoc, endLoc, hint.toString()); //$NON-NLS-1$
         return shouldContinue();
+    }
+
+    @Override
+    public void endVisit(final MethodDeclaration node) {
+        leaveBody();
+        super.endVisit(node);
+    }
+
+    @Override
+    public boolean visit(final LambdaExpression node) {
+        enterBody();
+        return shouldContinue();
+    }
+
+    @Override
+    public void endVisit(final LambdaExpression node) {
+        leaveBody();
+        super.endVisit(node);
+    }
+
+    @Override
+    public boolean visit(final Initializer node) {
+        enterBody();
+        return shouldContinue();
+    }
+
+    @Override
+    public void endVisit(final Initializer node) {
+        leaveBody();
+        super.endVisit(node);
     }
 
     @Override
@@ -303,12 +383,8 @@ public class ClosingBracketHintVisitor extends ASTVisitor {
         hint = "for( " + hint + " )"; //$NON-NLS-1$ //$NON-NLS-2$
         final int startLoc = node.getStartPosition();
         final int endLoc = startLoc + node.getLength() - 1;
-        _scopeStack.push(new ScopeInfo(hint, startLoc, node));
-        try {
-            _container.add(new Hint("for", startLoc, endLoc, hint)); //$NON-NLS-1$
-        } catch (final BadLocationException e) {
-            _cancelProcessing.set(true);
-        }
+        pushScope(hint, startLoc, node);
+        addHint("for", startLoc, endLoc, hint); //$NON-NLS-1$
         return shouldContinue();
     }
 
@@ -325,12 +401,8 @@ public class ClosingBracketHintVisitor extends ASTVisitor {
         final int startLoc = node.getStartPosition();
         final int endLoc = startLoc + node.getLength() - 1;
         hint = "foreach( " + hint + " )"; //$NON-NLS-1$ //$NON-NLS-2$
-        _scopeStack.push(new ScopeInfo(hint, startLoc, node));
-        try {
-            _container.add(new Hint("foreach", startLoc, endLoc, hint)); //$NON-NLS-1$
-        } catch (final BadLocationException e) {
-            _cancelProcessing.set(true);
-        }
+        pushScope(hint, startLoc, node);
+        addHint("foreach", startLoc, endLoc, hint); //$NON-NLS-1$
         return shouldContinue();
     }
 
@@ -342,16 +414,7 @@ public class ClosingBracketHintVisitor extends ASTVisitor {
 
     @Override
     public boolean visit(final SwitchStatement node) {
-        String hint = GetNodeText(node.getExpression());
-        final int startLoc = node.getStartPosition();
-        final int endLoc = startLoc + node.getLength() - 1;
-        hint = "switch( " + hint + " )"; //$NON-NLS-1$ //$NON-NLS-2$
-        _scopeStack.push(new ScopeInfo(hint, startLoc, node));
-        try {
-            _container.add(new Hint("switch", startLoc, endLoc, hint)); //$NON-NLS-1$
-        } catch (final BadLocationException e) {
-            _cancelProcessing.set(true);
-        }
+        visitSwitch(node, node.getExpression());
         return shouldContinue();
     }
 
@@ -362,17 +425,34 @@ public class ClosingBracketHintVisitor extends ASTVisitor {
     }
 
     @Override
+    public boolean visit(final SwitchExpression node) {
+        visitSwitch(node, node.getExpression());
+        return shouldContinue();
+    }
+
+    @Override
+    public void endVisit(final SwitchExpression node) {
+        removeFromStack(node);
+        super.endVisit(node);
+    }
+
+    private void visitSwitch(final ASTNode node, final ASTNode expression) {
+        String hint = GetNodeText(expression);
+        final int startLoc = node.getStartPosition();
+        final int endLoc = startLoc + node.getLength() - 1;
+        hint = "switch( " + hint + " )"; //$NON-NLS-1$ //$NON-NLS-2$
+        pushScope(hint, startLoc, node);
+        addHint("switch", startLoc, endLoc, hint); //$NON-NLS-1$
+    }
+
+    @Override
     public boolean visit(final WhileStatement node) {
         String hint = GetNodeText(node.getExpression());
         final int startLoc = node.getStartPosition();
         final int endLoc = startLoc + node.getLength() - 1;
         hint = "while( " + hint + " )"; //$NON-NLS-1$ //$NON-NLS-2$
-        _scopeStack.push(new ScopeInfo(hint, startLoc, node));
-        try {
-            _container.add(new Hint("while", startLoc, endLoc, hint)); //$NON-NLS-1$
-        } catch (final BadLocationException e) {
-            _cancelProcessing.set(true);
-        }
+        pushScope(hint, startLoc, node);
+        addHint("while", startLoc, endLoc, hint); //$NON-NLS-1$
         return shouldContinue();
     }
 
@@ -387,11 +467,7 @@ public class ClosingBracketHintVisitor extends ASTVisitor {
         final String hint = GetNodeText(node.getExpression());
         final int startLoc = node.getStartPosition();
         final int endLoc = startLoc + node.getLength() - 1;
-        try {
-            _container.add(new Hint("synchronized", startLoc, endLoc, "synchronized( " + hint + " )")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        } catch (final BadLocationException e) {
-            _cancelProcessing.set(true);
-        }
+        addHint("synchronized", startLoc, endLoc, "synchronized( " + hint + " )"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         return shouldContinue();
     }
 
@@ -428,17 +504,17 @@ public class ClosingBracketHintVisitor extends ASTVisitor {
                     endLoc = thenStmt.getStartPosition() + thenStmt.getLength() - 1;
                 }
                 final int startLoc = node.getStartPosition();
-                _container.add(new Hint("if", startLoc, endLoc, "if( " + hint + " )")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                addHint("if", startLoc, endLoc, "if( " + hint + " )"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             }
 
             if (elseStmt != null && !(elseStmt instanceof IfStatement) && elseStmt instanceof Block) {
                 endLoc = elseStmt.getStartPosition() + elseStmt.getLength() - 1;
                 final int startLoc = elseStmt.getStartPosition();
-                _container.add(new Hint("if", startLoc, endLoc, "else_of_if( " + hint + " )")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                addHint("if", startLoc, endLoc, "else_of_if( " + hint + " )"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             }
 
         } catch (final BadLocationException e) {
-            _cancelProcessing.set(true);
+            // the positions of this if do not fit the document: skip its hints only
         }
 
         return shouldContinue();

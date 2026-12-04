@@ -44,8 +44,10 @@ public class BracketeerJdtProcessor extends BracketeerProcessor {
 
         try {
             BracketScanner.scan(doc, _cancelProcessing, container);
+            // the visitor skips items whose AST positions do not fit the document instead of cancelling
             processAst(doc, container);
         } catch (final BadLocationException e) {
+            // only the scanner throws this: the document no longer matches what it read
             _cancelProcessing.set(true);
         }
 
