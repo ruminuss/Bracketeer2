@@ -99,10 +99,20 @@ public class BracketScannerTest {
 
     @Test
     void cancelStopsScan() throws Exception {
-        final IDocument doc = JavaSources.document(LargeJavaSource.generate(50));
-        final RecordingContainer c = new RecordingContainer();
-        BracketScanner.scan(doc, new MutableBool(true), c);
-        assertTrue(c.pairs().isEmpty());
-        assertTrue(c.singles().isEmpty());
+        try (JdtErrorLogGuard guard = new JdtErrorLogGuard()) {
+            final IDocument doc = JavaSources.document(LargeJavaSource.generate(50));
+            final RecordingContainer c = new RecordingContainer();
+            BracketScanner.scan(doc, new MutableBool(true), c);
+            assertTrue(c.pairs().isEmpty());
+            assertTrue(c.singles().isEmpty());
+            assertEquals(0, guard.errors(), () -> "error log: " + guard.notAllowed());
+        }
+    }
+
+    @Test
+    void eachPairIsAddedOnce() throws Exception {
+        final RecordingContainer c = scan("class A { void f() { int[] a = {(1)}; } }\n");
+        assertEquals(c.pairOffsets().size(), c.pairs().size());
+        assertEquals(6, c.pairs().size());
     }
 }
