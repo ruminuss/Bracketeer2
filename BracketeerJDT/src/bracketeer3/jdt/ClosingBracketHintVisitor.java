@@ -17,18 +17,22 @@ import java.util.List;
 import java.util.StringJoiner;
 
 import org.eclipse.jdt.core.dom.ASTNode;
+import org.eclipse.jdt.core.dom.AbstractTypeDeclaration;
+import org.eclipse.jdt.core.dom.AnnotationTypeDeclaration;
 import org.eclipse.jdt.core.dom.ASTVisitor;
 import org.eclipse.jdt.core.dom.Block;
 import org.eclipse.jdt.core.dom.BreakStatement;
 import org.eclipse.jdt.core.dom.ContinueStatement;
 import org.eclipse.jdt.core.dom.DoStatement;
 import org.eclipse.jdt.core.dom.EnhancedForStatement;
+import org.eclipse.jdt.core.dom.EnumDeclaration;
 import org.eclipse.jdt.core.dom.ForStatement;
 import org.eclipse.jdt.core.dom.IfStatement;
 import org.eclipse.jdt.core.dom.Initializer;
 import org.eclipse.jdt.core.dom.LambdaExpression;
 import org.eclipse.jdt.core.dom.MethodDeclaration;
 import org.eclipse.jdt.core.dom.ParameterizedType;
+import org.eclipse.jdt.core.dom.RecordDeclaration;
 import org.eclipse.jdt.core.dom.SingleVariableDeclaration;
 import org.eclipse.jdt.core.dom.Statement;
 import org.eclipse.jdt.core.dom.SwitchCase;
@@ -159,19 +163,58 @@ public class ClosingBracketHintVisitor extends ASTVisitor {
         }
     }
 
-    private void addBrackets(final ParameterizedType node) {
-        @SuppressWarnings("unchecked")
-        final List<Type> args = node.typeArguments();
-        if (args.isEmpty()) {
+    /** The index of the first non-whitespace character at or after {@code from}, or -1 if there is none. */
+    private int skipWhitespaceForward(final int from) {
+        for (int i = Math.max(from, 0); i < _doc.getLength(); i++) {
+            try {
+                if (!Character.isWhitespace(_doc.getChar(i))) {
+                    return i;
+                }
+            } catch (final BadLocationException e) {
+                return -1;
+            }
+        }
+        return -1;
+    }
+
+    /** The index of the first non-whitespace character at or before {@code from}, or -1 if there is none. */
+    private int skipWhitespaceBackward(final int from) {
+        for (int i = Math.min(from, _doc.getLength() - 1); i >= 0; i--) {
+            try {
+                if (!Character.isWhitespace(_doc.getChar(i))) {
+                    return i;
+                }
+            } catch (final BadLocationException e) {
+                return -1;
+            }
+        }
+        return -1;
+    }
+
+    private boolean isChar(final int offset, final char c) {
+        if (offset < 0 || offset >= _doc.getLength()) {
+            return false;
+        }
+        try {
+            return _doc.getChar(offset) == c;
+        } catch (final BadLocationException e) {
+            return false;
+        }
+    }
+
+    /** Adds the {@code <>} pair if both positions really hold a '<' and a '>'; a missing pair beats a wrong one. */
+    private void addAnglePair(final int open, final int close) {
+        if (open < 0 || close < 0 || open >= close || !isChar(open, '<') || !isChar(close, '>')) {
             return;
         }
+        addPair(open, '<', close, '>');
+    }
 
-        Type type = args.get(0);
-        final int startLoc = type.getStartPosition() - 1;
-        type = args.get(args.size() - 1);
-        final int endLoc = type.getStartPosition() + type.getLength();
-        addPair(startLoc, '<', endLoc, '>');
-
+    private void addBrackets(final ParameterizedType node) {
+        final Type type = node.getType();
+        final int open = skipWhitespaceForward(type.getStartPosition() + type.getLength());
+        final int close = node.getStartPosition() + node.getLength() - 1;
+        addAnglePair(open, close);
     }
 
     private void addBrackets(final List<TypeParameter> typeParameters) {
@@ -179,11 +222,11 @@ public class ClosingBracketHintVisitor extends ASTVisitor {
             return;
         }
 
-        TypeParameter type = typeParameters.get(0);
-        final int startLoc = type.getStartPosition() - 1;
-        type = typeParameters.get(typeParameters.size() - 1);
-        final int endLoc = type.getStartPosition() + type.getLength();
-        addPair(startLoc, '<', endLoc, '>');
+        final TypeParameter first = typeParameters.get(0);
+        final TypeParameter last = typeParameters.get(typeParameters.size() - 1);
+        final int open = skipWhitespaceBackward(first.getStartPosition() - 1);
+        final int close = skipWhitespaceForward(last.getStartPosition() + last.getLength());
+        addAnglePair(open, close);
     }
 
     @Override
@@ -311,14 +354,38 @@ public class ClosingBracketHintVisitor extends ASTVisitor {
         addHint(hintType, scope._offset, endLoc, scope._str);
     }
 
-    @SuppressWarnings("unchecked")
-    @Override
-    public boolean visit(final TypeDeclaration node) {
+    private void addTypeHint(final AbstractTypeDeclaration node) {
         final String hint = node.getName().getIdentifier();
         final int startLoc = node.getName().getStartPosition();
         final int endLoc = node.getStartPosition() + node.getLength() - 1;
         addHint("type", startLoc, endLoc, hint); //$NON-NLS-1$
+    }
+
+    @SuppressWarnings("unchecked")
+    @Override
+    public boolean visit(final TypeDeclaration node) {
+        addTypeHint(node);
         addBrackets(node.typeParameters());
+        return shouldContinue();
+    }
+
+    @SuppressWarnings("unchecked")
+    @Override
+    public boolean visit(final RecordDeclaration node) {
+        addTypeHint(node);
+        addBrackets(node.typeParameters());
+        return shouldContinue();
+    }
+
+    @Override
+    public boolean visit(final EnumDeclaration node) {
+        addTypeHint(node);
+        return shouldContinue();
+    }
+
+    @Override
+    public boolean visit(final AnnotationTypeDeclaration node) {
+        addTypeHint(node);
         return shouldContinue();
     }
 
@@ -343,6 +410,9 @@ public class ClosingBracketHintVisitor extends ASTVisitor {
         final int startLoc = node.getName().getStartPosition();
         final int endLoc = node.getStartPosition() + node.getLength() - 1;
         addHint("function", startLoc, endLoc, hint.toString()); //$NON-NLS-1$
+        @SuppressWarnings("unchecked")
+        final List<TypeParameter> typeParameters = node.typeParameters();
+        addBrackets(typeParameters);
         return shouldContinue();
     }
 
