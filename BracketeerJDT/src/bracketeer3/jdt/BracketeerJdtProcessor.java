@@ -87,7 +87,7 @@ public class BracketeerJdtProcessor extends BracketeerProcessor {
         }
 
         try {
-            processBrackets(doc, container);
+            BracketScanner.scan(doc, _cancelProcessing, container);
             processAst(doc, container);
         } catch (final BadLocationException e) {
             _cancelProcessing.set(true);
