@@ -472,6 +472,10 @@ implements CaretListener, Listener, PaintListener, IDisposable, IPainter, IProce
             }
             return;
         }
+        if (_disposed) {
+            // a re-posted update can arrive after dispose()
+            return;
+        }
         m_hyperlinkModifiers = _conf.getGeneralConfiguration().getHyperlinkModifiers();
 
         boolean updated = false;
