@@ -10,6 +10,7 @@
  *******************************************************************************/
 package bracketeer3.jdt;
 
+import org.eclipse.core.runtime.NullProgressMonitor;
 import org.eclipse.jdt.core.ITypeRoot;
 import org.eclipse.jdt.core.JavaModelException;
 import org.eclipse.jdt.core.dom.AST;
@@ -44,12 +45,39 @@ public class BracketeerJdtProcessor extends BracketeerProcessor {
             IJavaPartitions.JAVA_SINGLE_LINE_COMMENT, IJavaPartitions.JAVA_STRING };
 
     private final JavaPairMatcher _matcher;
-    private final ITypeRoot _typeRoot;
+    private final AstSupplier _astSupplier;
 
     protected BracketeerJdtProcessor(final IEditorPart part, final IDocument doc) {
+        this(doc, typeRootSupplier(JavaUI.getEditorInputTypeRoot(part.getEditorInput())));
+    }
+
+    BracketeerJdtProcessor(final IDocument doc, final AstSupplier astSupplier) {
         super(doc);
         _matcher = new JavaPairMatcher(BRACKETS);
-        _typeRoot = JavaUI.getEditorInputTypeRoot(part.getEditorInput());
+        _astSupplier = astSupplier;
+    }
+
+    /** Parses the given type root (no statements recovery); null if there is no type root or no source. */
+    private static AstSupplier typeRootSupplier(final ITypeRoot typeRoot) {
+        return (doc, monitor) -> {
+            if (typeRoot == null) {
+                return null;
+            }
+
+            // can happen if this is a "classFile" without attached source...
+            try {
+                if (typeRoot.getSource() == null) {
+                    return null;
+                }
+            } catch (final JavaModelException e) {
+                return null;
+            }
+
+            final ASTParser astp = ASTParser.newParser(AST.getJLSLatest());
+            astp.setSource(typeRoot);
+            astp.setResolveBindings(false);
+            return (CompilationUnit) astp.createAST(monitor);
+        };
     }
 
     @Override
@@ -71,23 +99,10 @@ public class BracketeerJdtProcessor extends BracketeerProcessor {
     }
 
     private void processAst(final IDocument doc, final IBracketeerProcessingContainer container) {
-        if (_typeRoot == null) {
+        final CompilationUnit cu = _astSupplier.get(doc, new NullProgressMonitor());
+        if (cu == null) {
             return;
         }
-
-        // can happen if this is a "classFile" without attached source...
-        try {
-            if (_typeRoot.getSource() == null) {
-                return;
-            }
-        } catch (final JavaModelException e) {
-            return;
-        }
-
-        final ASTParser astp = ASTParser.newParser(AST.getJLSLatest());
-        astp.setSource(_typeRoot);
-        astp.setResolveBindings(false);
-        final CompilationUnit cu = (CompilationUnit) astp.createAST(null);
 
         final ClosingBracketHintVisitor visitor = new ClosingBracketHintVisitor(container, doc, _cancelProcessing, _hintConf);
         cu.accept(visitor);
