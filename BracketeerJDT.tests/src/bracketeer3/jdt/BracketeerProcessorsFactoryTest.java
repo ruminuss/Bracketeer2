@@ -29,6 +29,7 @@ import org.eclipse.core.runtime.CoreException;
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.jdt.core.ICompilationUnit;
 import org.eclipse.jdt.core.IJavaProject;
+import org.eclipse.jdt.core.IType;
 import org.eclipse.jdt.ui.JavaUI;
 import org.eclipse.jface.text.Document;
 import org.eclipse.jface.text.IDocument;
@@ -120,20 +121,58 @@ public class BracketeerProcessorsFactoryTest {
 
     @Test
     void javaEditorIsAccepted() throws Exception {
-        _project = JavaProjects.create("bracketeer3-factory-" + System.nanoTime()); //$NON-NLS-1$
-        final ICompilationUnit unit = JavaProjects.createUnit(_project, "A.java", SRC); //$NON-NLS-1$
-        final IEditorPart editor = IDE.openEditor(_page, (IFile) unit.getResource());
+        try (JdtErrorLogGuard guard = new JdtErrorLogGuard()) {
+            _project = JavaProjects.create("bracketeer3-factory-" + System.nanoTime()); //$NON-NLS-1$
+            final ICompilationUnit unit = JavaProjects.createUnit(_project, "A.java", SRC); //$NON-NLS-1$
+            final IEditorPart editor = IDE.openEditor(_page, (IFile) unit.getResource());
 
-        assertNotNull(new BracketeerProcessorsFactory().createProcessorFor(editor, documentOf(editor)));
+            assertNotNull(new BracketeerProcessorsFactory().createProcessorFor(editor, documentOf(editor)));
+            assertEquals(0, guard.errors(), () -> "logged: " + guard.notAllowed()); //$NON-NLS-1$
+        }
     }
 
     @Test
     void textEditorOnJavaFileIsRejected() throws Exception {
-        _project = JavaProjects.create("bracketeer3-factory-" + System.nanoTime()); //$NON-NLS-1$
-        final ICompilationUnit unit = JavaProjects.createUnit(_project, "A.java", SRC); //$NON-NLS-1$
-        final IEditorPart editor = IDE.openEditor(_page, (IFile) unit.getResource(), EditorsUI.DEFAULT_TEXT_EDITOR_ID);
+        try (JdtErrorLogGuard guard = new JdtErrorLogGuard()) {
+            _project = JavaProjects.create("bracketeer3-factory-" + System.nanoTime()); //$NON-NLS-1$
+            final ICompilationUnit unit = JavaProjects.createUnit(_project, "A.java", SRC); //$NON-NLS-1$
+            final IEditorPart editor = IDE.openEditor(_page, (IFile) unit.getResource(), EditorsUI.DEFAULT_TEXT_EDITOR_ID);
 
-        assertNull(new BracketeerProcessorsFactory().createProcessorFor(editor, documentOf(editor)));
+            assertNull(new BracketeerProcessorsFactory().createProcessorFor(editor, documentOf(editor)));
+            assertEquals(0, guard.errors(), () -> "logged: " + guard.notAllowed()); //$NON-NLS-1$
+        }
+    }
+
+    /**
+     * A class file opened from the JRE container: with attached source the class file editor gets a processor that
+     * finds pairs and hints; without source, opening and processing must not fail or log.
+     */
+    @Test
+    void classFileEditorIsProcessed() throws Exception {
+        try (JdtErrorLogGuard guard = new JdtErrorLogGuard()) {
+            _project = JavaProjects.create("bracketeer3-classfile-" + System.nanoTime()); //$NON-NLS-1$
+            JavaProjects.addJreContainer(_project);
+            final IType object = _project.findType("java.lang.Object"); //$NON-NLS-1$
+            assertNotNull(object, "java.lang.Object on the JRE container"); //$NON-NLS-1$
+            final boolean hasSource = object.getClassFile().getSource() != null;
+            System.out.println("classFileEditorIsProcessed: java.lang.Object has source: " + hasSource); //$NON-NLS-1$
+
+            final IEditorPart editor = JavaUI.openInEditor(object);
+            assertNotNull(editor, "class file editor"); //$NON-NLS-1$
+            final BracketeerProcessor processor = new BracketeerProcessorsFactory().createProcessorFor(editor, documentOf(editor));
+            if (hasSource) {
+                assertEquals(JavaUI.ID_CF_EDITOR, editor.getSite().getId(), "editor id"); //$NON-NLS-1$
+                assertNotNull(processor, "processor for a class file with source"); //$NON-NLS-1$
+                final RecordingContainer container = new RecordingContainer();
+                assertTrue(runOffUiThread(() -> processor.process(container)), "processing completed"); //$NON-NLS-1$
+                assertFalse(container.pairs().isEmpty(), "bracket pairs"); //$NON-NLS-1$
+                assertFalse(container.hintsOfType("type").isEmpty() && container.hintsOfType("function").isEmpty(), //$NON-NLS-1$ //$NON-NLS-2$
+                        "type or function hints"); //$NON-NLS-1$
+            } else if (processor != null) {
+                runOffUiThread(() -> processor.process(new RecordingContainer()));
+            }
+            assertEquals(0, guard.errors(), () -> "logged: " + guard.notAllowed()); //$NON-NLS-1$
+        }
     }
 
     @Test
