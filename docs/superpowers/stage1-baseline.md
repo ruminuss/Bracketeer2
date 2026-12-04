@@ -70,6 +70,6 @@
 | 같은 파일을 에디터 두 개로(Window → Editor → Clone) 열어 편집 | 정상(강조 어긋남 안 보임) | 정상(강조 어긋남 안 보임) |
 | 영역 접고 `}`에 마우스 | 오류 없음 | 오류 없음 |
 | 늘 실패하는 파일을 연 채 1분, CPU | 거의 0. `fail.cpp`(`switch (int k = next())`)는 `bracketeer3.cdt` 경고(CDT-6, `getControllerExpression()` null)를 열 때 한 번 남기고 반복하지 않음 → 무한 재실행은 재현 안 됨 | 거의 0. 같은 CDT-6 경고를 열 때 한 번만 남김 |
-| 화면 밖 `{` 팝업(0단계 6번), "near the hover point" 끈 상태 포함 | 켠 상태만 뜸. 끄면 조용히 실패하고 Error Log에 "matching bracket not highlighted" | Java: 켠 상태·끈 상태 모두 뜸. C++: `big.cpp`에서는 둘 다 안 뜸 — CDT Scalability mode(5,000줄 넘는 파일) 영향인지 작은 파일로 확인 중 |
+| 화면 밖 `{` 팝업(0단계 6번), "near the hover point" 끈 상태 포함 | 켠 상태만 뜸. 끄면 조용히 실패하고 Error Log에 "matching bracket not highlighted" | Java: 켠 상태·끈 상태 모두 뜸. C++: 작은 파일에서는 뜸. `big.cpp`(9,502줄)에서는 켠 상태·끈 상태 모두 안 뜸 — 이 파일은 CDT Scalability mode(5,000줄 넘는 파일, 폴딩도 사라짐)로 열려 원인을 따로 가리지 않았다 |
 
 참고: 같은 파일 두 에디터(Core-5)는 눈으로는 어긋남이 보이지 않았지만, 동작 테스트 8a는 보정기가 열 때마다 늘어나는 것을 확인한다. 접힌 줄 팝업(Core-8)도 이번 수동 점검에서는 재현되지 않았다 — Task 7의 테스트가 확인한다.
