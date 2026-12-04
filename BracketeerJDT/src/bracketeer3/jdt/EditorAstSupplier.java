@@ -23,9 +23,10 @@ import org.eclipse.jface.text.IDocument;
 import org.eclipse.ui.IEditorPart;
 
 /**
- * The AST of a Java editor: the editor's shared AST when it matches the document, otherwise a parse with
- * statements recovery. The type root is looked up on every run, as the editor input can change. The shared AST
- * must only be read.
+ * The AST of a Java editor: the editor's shared AST when it is already built and matches the document, otherwise
+ * a parse with statements recovery. The supplier never waits for the shared AST: waiting would delay every result
+ * until the Java reconciler has finished, cut the reconciler's own delay short and ignore cancel while blocked. The
+ * type root is looked up on every run, as the editor input can change. The shared AST must only be read.
  */
 final class EditorAstSupplier implements AstSupplier {
     enum Source {
@@ -61,7 +62,8 @@ final class EditorAstSupplier implements AstSupplier {
         }
 
         try {
-            final CompilationUnit shared = SharedASTProvider.getAST(typeRoot, SharedASTProvider.WAIT_ACTIVE_ONLY, monitor);
+            // WAIT_NO: only an AST that is already cached; after an edit there is none until the reconciler is done
+            final CompilationUnit shared = SharedASTProvider.getAST(typeRoot, SharedASTProvider.WAIT_NO, monitor);
             if (shared != null && matchesDocument(shared, doc)) {
                 _lastSource = Source.SHARED;
                 return shared;
@@ -78,7 +80,7 @@ final class EditorAstSupplier implements AstSupplier {
             _lastSource = Source.PARSED;
             return parsed;
         } catch (final OperationCanceledException e) {
-            // cancelled while waiting or parsing
+            // cancelled while parsing
             return null;
         }
     }

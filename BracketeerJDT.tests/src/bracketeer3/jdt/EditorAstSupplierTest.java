@@ -27,8 +27,10 @@ import org.eclipse.core.resources.IFile;
 import org.eclipse.core.runtime.CoreException;
 import org.eclipse.jdt.core.ICompilationUnit;
 import org.eclipse.jdt.core.IJavaProject;
+import org.eclipse.jdt.core.ITypeRoot;
 import org.eclipse.jdt.core.dom.CompilationUnit;
 import org.eclipse.jdt.ui.JavaUI;
+import org.eclipse.jdt.ui.SharedASTProvider;
 import org.eclipse.jface.text.Document;
 import org.eclipse.jface.text.IDocument;
 import org.eclipse.swt.widgets.Display;
@@ -50,9 +52,10 @@ import bracketeer3.jdt.testutil.JdtErrorLogGuard;
 import bracketeer3.jdt.testutil.RecordingContainer;
 
 /**
- * JDT-2, JDT-11: the processor of a Java editor uses the editor's shared AST, or parses with statements recovery
- * when there is none. Needs the workbench (UI harness); processing runs off the UI thread while the test pumps
- * the display, as the shared AST provider may need the UI thread to make progress.
+ * JDT-2, JDT-11: the processor of a Java editor uses the editor's shared AST when it is already built, or parses
+ * with statements recovery when there is none (it never waits for it). Needs the workbench (UI harness);
+ * processing runs off the UI thread while the test pumps the display, as the shared AST provider may need the UI
+ * thread to make progress.
  */
 public class EditorAstSupplierTest {
     private static final long TIMEOUT_MS = 30_000;
@@ -76,16 +79,46 @@ public class EditorAstSupplierTest {
         JavaProjects.delete(_project);
     }
 
+    @SuppressWarnings("deprecation") // SharedASTProvider, as in EditorAstSupplier
     @Test
     void sharedAstUsedForActiveEditor() throws Exception {
         try (JdtErrorLogGuard guard = new JdtErrorLogGuard()) {
             final IEditorPart editor = openEditor(JavaProjects.createUnit(_project, "A.java", METHOD_SRC)); //$NON-NLS-1$
             final BracketeerJdtProcessor processor = createProcessor(editor);
+            // the supplier does not wait for the shared AST, so have the provider build it first
+            final ITypeRoot root = JavaUI.getEditorInputTypeRoot(editor.getEditorInput());
+            assertNotNull(runOffUiThread(() -> SharedASTProvider.getAST(root, SharedASTProvider.WAIT_YES, null)), "primed shared AST"); //$NON-NLS-1$
 
             final RecordingContainer container = process(processor);
 
             assertEquals(Source.SHARED, supplierOf(processor).lastSource());
             assertFalse(container.hintsOfType("function").isEmpty(), "function hints"); //$NON-NLS-1$ //$NON-NLS-2$
+            assertEquals(0, guard.errors(), () -> "logged: " + guard.notAllowed()); //$NON-NLS-1$
+        }
+    }
+
+    @SuppressWarnings("deprecation") // SharedASTProvider, as in EditorAstSupplier
+    @Test
+    void parsedWhenNoSharedAstIsCached() throws Exception {
+        try (JdtErrorLogGuard guard = new JdtErrorLogGuard()) {
+            final IEditorPart editor = openEditor(JavaProjects.createUnit(_project, "A.java", METHOD_SRC)); //$NON-NLS-1$
+            final EditorAstSupplier supplier = new EditorAstSupplier(editor);
+            final IDocument doc = documentOf(editor);
+            final ITypeRoot root = JavaUI.getEditorInputTypeRoot(editor.getEditorInput());
+            // an edit drops the cached shared AST until the reconciler (500 ms delay) has run again
+            doc.replace(doc.get().indexOf('1'), 1, "12"); //$NON-NLS-1$
+            assertNull(SharedASTProvider.getAST(root, SharedASTProvider.WAIT_NO, null), "no shared AST right after the edit"); //$NON-NLS-1$
+
+            // on the UI thread without pumping: nothing can rebuild the shared AST meanwhile, and a wait for the
+            // reconciler would show as a long call
+            final long start = System.nanoTime();
+            final CompilationUnit cu = supplier.get(doc, new CancelMonitor(new MutableBool(false)));
+            final long elapsedMs = (System.nanoTime() - start) / 1_000_000;
+
+            assertNotNull(cu, "parsed AST"); //$NON-NLS-1$
+            assertEquals(Source.PARSED, supplier.lastSource());
+            assertTrue(EditorAstSupplier.matchesDocument(cu, doc), "AST of the edited text"); //$NON-NLS-1$
+            assertTrue(elapsedMs < 2_000, () -> "did not wait for the reconciler, took " + elapsedMs + " ms"); //$NON-NLS-1$ //$NON-NLS-2$
             assertEquals(0, guard.errors(), () -> "logged: " + guard.notAllowed()); //$NON-NLS-1$
         }
     }
