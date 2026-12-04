@@ -8,6 +8,7 @@ Bundle-Vendor: %Bundle-Vendor
 Require-Bundle: org.eclipse.core.runtime,
  org.eclipse.jface.text,
  org.eclipse.ui,
+ org.eclipse.ui.workbench.texteditor,
  org.eclipse.jdt.core,
  org.eclipse.jdt.ui,
  bracketeer3.core;bundle-version="1.0.0"
