@@ -15,18 +15,12 @@
 package bracketeer3.core;
 
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.Iterator;
 import java.util.LinkedList;
 import java.util.List;
-import java.util.Map;
-import java.util.Map.Entry;
-import java.util.Set;
 
-import org.eclipse.core.resources.IMarker;
 import org.eclipse.core.resources.IResource;
 import org.eclipse.core.runtime.Assert;
-import org.eclipse.core.runtime.CoreException;
 import org.eclipse.jface.text.BadLocationException;
 import org.eclipse.jface.text.IDocument;
 import org.eclipse.jface.text.IPaintPositionManager;
@@ -38,11 +32,9 @@ import org.eclipse.jface.text.ITextViewerExtension5;
 import org.eclipse.jface.text.JFaceTextUtil;
 import org.eclipse.jface.text.Position;
 import org.eclipse.jface.text.Region;
-import org.eclipse.jface.text.source.Annotation;
 import org.eclipse.jface.text.source.IAnnotationModel;
-import org.eclipse.jface.text.source.IAnnotationModelExtension;
 import org.eclipse.jface.text.source.ISourceViewer;
-import org.eclipse.jface.text.source.projection.ProjectionViewer;
+import org.eclipse.osgi.util.NLS;
 import org.eclipse.swt.SWT;
 import org.eclipse.swt.custom.CaretEvent;
 import org.eclipse.swt.custom.CaretListener;
@@ -62,7 +54,6 @@ import org.eclipse.ui.IEditorPart;
 import org.eclipse.ui.services.IDisposable;
 import org.eclipse.ui.texteditor.IDocumentProvider;
 import org.eclipse.ui.texteditor.ITextEditor;
-import org.eclipse.ui.texteditor.SimpleMarkerAnnotation;
 
 import bracketeer3.Activator;
 import bracketeer3.common.BracketsPair;
@@ -71,19 +62,25 @@ import bracketeer3.common.SingleBracket;
 import bracketeer3.core.ProcessorConfiguration.HintConfiguration;
 import bracketeer3.extensionpoint.BracketeerProcessor;
 
+/**
+ * Paints the brackets, pairs and hints of one editor. UI thread only: the container notifies it on the UI thread, so
+ * the lists to paint are read and written there alone.
+ */
 public class BracketsHighlighter
 implements CaretListener, Listener, PaintListener, IDisposable, IPainter, IProcessingContainerListener, IProcessorConfigurationListener, FocusListener {
 
     private ISourceViewer _sourceViewer;
     private StyledText _textWidget;
-    private ProcessingThread _processingThread;
+    private Display _display;
+    private IDocumentProcessing _processing;
     private IDocument _doc;
     private ProcessorConfiguration _conf;
     private IResource _resource;
     private IAnnotationModel _annotationModel;
-    private Map<Annotation, Position> _annotationMap;
+    private UnmatchedBracketAnnotations _unmatchedAnnotations;
 
     private boolean _isActive;
+    private boolean _disposed;
 
     private final List<PaintableBracket> _hoveredPairsToPaint;
     private final List<PaintableBracket> _surroundingPairsToPaint;
@@ -102,13 +99,13 @@ implements CaretListener, Listener, PaintListener, IDisposable, IPainter, IProce
 
     public BracketsHighlighter() {
         _sourceViewer = null;
-        _processingThread = null;
+        _processing = null;
         _textWidget = null;
         _conf = null;
         _doc = null;
         _resource = null;
         _annotationModel = null;
-        _annotationMap = new HashMap<>();
+        _unmatchedAnnotations = null;
 
         _isActive = false;
 
@@ -125,25 +122,38 @@ implements CaretListener, Listener, PaintListener, IDisposable, IPainter, IProce
         _mousePointerHand = false;
     }
 
+    /**
+     * Frees everything. Safe to call more than once: the viewer's paint manager calls it when the text widget goes
+     * away, and {@link PartListener} when the editor closes.
+     */
     @Override
     public void dispose() {
         clearPopup();
 
-        if (_sourceViewer == null) {
+        if (_disposed || _sourceViewer == null) {
             return;
         }
+        _disposed = true;
 
         _conf.removeListener(this);
 
         deactivate(false);
 
-        final ITextViewerExtension2 extension = (ITextViewerExtension2) _sourceViewer;
-        extension.removePainter(this);
+        // A viewer that is being disposed has already dropped its document and is now disposing its painters, this one
+        // included; removing the painter there would change the list the paint manager is going through.
+        if (_sourceViewer.getDocument() != null && _sourceViewer instanceof final ITextViewerExtension2 extension) {
+            extension.removePainter(this);
+        }
 
-        if (_processingThread != null) {
-            _processingThread.getBracketContainer().removeListener(this);
-            _processingThread.dispose();
-            _processingThread = null;
+        if (_processing != null) {
+            _processing.removeListener(this);
+            _processing.dispose();
+            _processing = null;
+        }
+
+        // the processing is disposed, so no result is applied any more and nothing updates the annotations again
+        if (_unmatchedAnnotations != null) {
+            _unmatchedAnnotations.dispose();
         }
 
         _sourceViewer = null;
@@ -157,11 +167,23 @@ implements CaretListener, Listener, PaintListener, IDisposable, IPainter, IProce
      * @param part
      ************************************************************/
 
-    public void Init(final BracketeerProcessor processor, final IEditorPart part, final IDocument doc, final ITextViewer textViewer,
+    /**
+     * Attaches the highlighter to a viewer and starts processing its document.
+     *
+     * @return false, after logging why, if the viewer cannot be highlighted (not an {@link ISourceViewer} with
+     *         {@link ITextViewerExtension2}); nothing is attached then
+     */
+    public boolean Init(final BracketeerProcessor processor, final IEditorPart part, final IDocument doc, final ITextViewer textViewer,
             final ProcessorConfiguration conf) {
 
-        _sourceViewer = (ISourceViewer) textViewer;
+        if (!(textViewer instanceof final ISourceViewer sourceViewer) || !(textViewer instanceof final ITextViewerExtension2 extension)) {
+            Activator.warn(NLS.bind(Messages.BracketsHighlighter_UnsupportedViewer, textViewer == null ? null : textViewer.getClass().getName()));
+            return false;
+        }
+
+        _sourceViewer = sourceViewer;
         _textWidget = _sourceViewer.getTextWidget();
+        _display = _textWidget.getDisplay();
         _conf = conf;
         processor.setHintConf(conf.getHintConfiguration());
         _doc = doc;
@@ -180,15 +202,29 @@ implements CaretListener, Listener, PaintListener, IDisposable, IPainter, IProce
             final IDocumentProvider provider = editor.getDocumentProvider();
             _annotationModel = provider.getAnnotationModel(editor.getEditorInput());
         }
+        // older versions marked unmatched brackets with resource markers; drop any that are left
+        UnmatchedBracketAnnotations.deleteLegacyMarkers(_resource);
+        _unmatchedAnnotations = new UnmatchedBracketAnnotations(_annotationModel, doc);
 
-        _processingThread = new ProcessingThread(doc, processor);
-        _processingThread.getBracketContainer().addListener(this);
+        _processing = DocumentProcessingFactory.create(doc, processor, _display);
+        _processing.addListener(this);
+        _processing.start();
         _conf.addListener(this);
 
-        final ITextViewerExtension2 extension = (ITextViewerExtension2) textViewer;
         extension.addPainter(this);
 
         m_hyperlinkModifiers = _conf.getGeneralConfiguration().getHyperlinkModifiers();
+        return true;
+    }
+
+    /** The surrounding pairs to paint as "open,close" offsets, innermost first. For tests. */
+    List<String> surroundingPairsForTest() {
+        final List<String> ret = new ArrayList<>();
+        for (int i = 0; i + 1 < _surroundingPairsToPaint.size(); i += 2) {
+            ret.add(_surroundingPairsToPaint.get(i).getPosition().getOffset() + "," //$NON-NLS-1$
+                    + _surroundingPairsToPaint.get(i + 1).getPosition().getOffset());
+        }
+        return ret;
     }
 
     public ISourceViewer getSourceViewer() {
@@ -233,6 +269,7 @@ implements CaretListener, Listener, PaintListener, IDisposable, IPainter, IProce
                     m_hoverEntryPoint = new Point(event.x, event.y);
                 }
             } catch (final IllegalArgumentException e) {
+                // Expected: the mouse is not over a character (e.g. past the end of the line), so there is no offset.
             } catch (final Exception e) {
                 Activator.log(e);
             }
@@ -258,7 +295,7 @@ implements CaretListener, Listener, PaintListener, IDisposable, IPainter, IProce
 
         case SWT.MouseDown:
             if (_mousePointingAtHint != null) {
-                final Hint hint = _processingThread.getBracketContainer().getHint(_mousePointingAtHint.getPosition().getOffset());
+                final Hint hint = _processing.getContainer().getHint(_mousePointingAtHint.getPosition().getOffset());
                 if (hint == null) {
                     Activator.log(Messages.BracketsHighlighter_ErrHintNotFound);
                     break;
@@ -266,7 +303,7 @@ implements CaretListener, Listener, PaintListener, IDisposable, IPainter, IProce
                 jumpToPosition(hint.getOriginPosition());
             }
             if (_mousePointingAtBracket != null) {
-                final List<BracketsPair> pairs = _processingThread.getBracketContainer().getMatchingPairs(_mousePointingAtBracket.getPosition().getOffset(), 1);
+                final List<BracketsPair> pairs = _processing.getContainer().getMatchingPairs(_mousePointingAtBracket.getPosition().getOffset(), 1);
                 if (pairs.size() == 0 || pairs.size() > 1) {
                     Activator.log(Messages.BracketsHighlighter_ErrPairNotFound);
                     break;
@@ -291,9 +328,8 @@ implements CaretListener, Listener, PaintListener, IDisposable, IPainter, IProce
                     m_hoverEntryPoint = null;
                 }
 
-                final Display display = _textWidget.getDisplay();
-                Point point = display.getCursorLocation();
-                point = display.map(null, _textWidget, point);
+                Point point = _display.getCursorLocation();
+                point = _display.map(null, _textWidget, point);
                 mousePointingAt(point.x, point.y);
                 updateMousePointer();
             } else {
@@ -329,7 +365,7 @@ implements CaretListener, Listener, PaintListener, IDisposable, IPainter, IProce
             final double charWidth = gc.getFontMetrics().getAverageCharacterWidth();
 
             caret = _textWidget.getOffsetAtPoint(new Point(x + (int) (charWidth / 2), y));
-            caret = ((ProjectionViewer) _sourceViewer).widgetOffset2ModelOffset(caret);
+            caret = widgetOffset2ModelOffset(caret);
             if (caret > 0) {
                 caret--;
             }
@@ -344,7 +380,7 @@ implements CaretListener, Listener, PaintListener, IDisposable, IPainter, IProce
         if (caret == -1) {
             try {
                 caret = _textWidget.getOffsetAtPoint(new Point(x, y));
-                caret = ((ProjectionViewer) _sourceViewer).widgetOffset2ModelOffset(caret);
+                caret = widgetOffset2ModelOffset(caret);
                 if (caret > 0) {
                     caret--;
                 }
@@ -430,6 +466,16 @@ implements CaretListener, Listener, PaintListener, IDisposable, IPainter, IProce
 
     @Override
     public void configurationUpdated() {
+        if (Display.getCurrent() != _display) {
+            if (!_display.isDisposed()) {
+                _display.asyncExec(this::configurationUpdated);
+            }
+            return;
+        }
+        if (_disposed) {
+            // a re-posted update can arrive after dispose()
+            return;
+        }
         m_hyperlinkModifiers = _conf.getGeneralConfiguration().getHyperlinkModifiers();
 
         boolean updated = false;
@@ -449,6 +495,9 @@ implements CaretListener, Listener, PaintListener, IDisposable, IPainter, IProce
 
     @Override
     public void paint(final int reason) {
+        if (_disposed) {
+            return;
+        }
         if (!_isActive) {
             if (_sourceViewer == null) {
                 Activator.log(Messages.BracketsHighlighter_UnableToPaint_SourceViewer);
@@ -487,7 +536,7 @@ implements CaretListener, Listener, PaintListener, IDisposable, IPainter, IProce
         }
 
         final StyledText st = _sourceViewer.getTextWidget();
-        if (st == null) {
+        if (st == null || st.isDisposed()) {
             return;
         }
 
@@ -511,7 +560,11 @@ implements CaretListener, Listener, PaintListener, IDisposable, IPainter, IProce
      * the work itself
      ************************************************************/
 
+    /** UI thread (container and configuration notify there). Does nothing once the text widget is gone. */
     private void rebuild(final boolean bracketsPairsTouched, final boolean singleBracketsTouched, final boolean hintsTouched, final boolean alwaysRedraw) {
+        if (_textWidget == null || _textWidget.isDisposed()) {
+            return;
+        }
 
         boolean update = alwaysRedraw;
         if (bracketsPairsTouched) {
@@ -528,11 +581,7 @@ implements CaretListener, Listener, PaintListener, IDisposable, IPainter, IProce
 
         if (update) {
             // TODO: optimize? (redraw only the needed sections)
-            _textWidget.getDisplay().asyncExec(() -> {
-                if (_textWidget != null) {
-                    _textWidget.redraw();
-                }
-            });
+            _textWidget.redraw();
         }
     }
 
@@ -541,7 +590,7 @@ implements CaretListener, Listener, PaintListener, IDisposable, IPainter, IProce
             if (_mousePointerHand) {
                 return;
             }
-            _textWidget.setCursor(_textWidget.getDisplay().getSystemCursor(SWT.CURSOR_HAND));
+            _textWidget.setCursor(_display.getSystemCursor(SWT.CURSOR_HAND));
             _mousePointerHand = true;
         } else {
             if (!_mousePointerHand) {
@@ -554,27 +603,6 @@ implements CaretListener, Listener, PaintListener, IDisposable, IPainter, IProce
 
     private void clearHyperlink() {
         if (_mousePointingAtHint != null) {
-            //            GC gc = new GC(_textWidget);
-            //
-            //            try
-            //            {
-            //                IRegion widgetRange = getWidgetRange(_mousePointingAtHint.getPosition().getOffset(),
-            //                                                     _mousePointingAtHint.getPosition().getLength());
-            //                Rectangle rect = _mousePointingAtHint.getWidgetRect(gc, _textWidget,
-            //                                                                    _sourceViewer.getDocument(), widgetRange);
-            //
-            //                _mousePointingAtHint.setUnderline(false);
-            //                if( rect != null )
-            //                    _textWidget.redraw(rect.x, rect.y, rect.width, rect.height, true);
-            //                else
-            //                    _textWidget.redraw();
-            //                _mousePointingAtHint = null;
-            //            }
-            //            finally
-            //            {
-            //                gc.dispose();
-            //            }
-
             // unoptimize... (I'm not sure that the code above, which works, doesn't take more time...)
             _mousePointingAtHint.setUnderline(false);
             _textWidget.redraw();
@@ -639,7 +667,7 @@ implements CaretListener, Listener, PaintListener, IDisposable, IPainter, IProce
             gc.dispose();
         }
 
-        final BracketeerProcessingContainer cont = _processingThread.getBracketContainer();
+        final BracketeerProcessingContainer cont = _processing.getContainer();
         final List<BracketsPair> pairs = cont.getMatchingPairs(caret, 1);
         Assert.isTrue(pairs.size() <= 1);
         if (pairs.size() == 0) {
@@ -661,9 +689,7 @@ implements CaretListener, Listener, PaintListener, IDisposable, IPainter, IProce
             return;
         }
 
-        synchronized (_hoveredPairsToPaint) {
-            addPaintableObjectsPairs(pairs, 0, 1, _hoveredPairsToPaint);
-        }
+        addPaintableObjectsPairs(pairs, 0, 1, _hoveredPairsToPaint);
 
         // TODO: optimize? (redraw only the needed sections)
         _textWidget.redraw();
@@ -695,18 +721,18 @@ implements CaretListener, Listener, PaintListener, IDisposable, IPainter, IProce
             return clearSurroundingPairsToPaint();
         }
 
-        final BracketeerProcessingContainer cont = _processingThread.getBracketContainer();
+        final BracketeerProcessingContainer cont = _processing.getContainer();
         List<BracketsPair> listOfPairs = cont.getPairsSurrounding(caretOffset);
 
         /* excluding... */
         final String includedPairs = _conf.getPairConfiguration().getSurroundingPairsToInclude();
         final Iterator<BracketsPair> it = listOfPairs.iterator();
-        while (it.hasNext()) {
+        outer: while (it.hasNext()) {
             final BracketsPair pair = it.next();
             for (final SingleBracket br : pair.getBrackets()) {
                 if (includedPairs.indexOf(br.getChar()) == -1) {
                     it.remove();
-                    break;
+                    continue outer;
                 }
             }
 
@@ -724,15 +750,13 @@ implements CaretListener, Listener, PaintListener, IDisposable, IPainter, IProce
         }
 
         clearSurroundingPairsToPaint();
-        synchronized (_surroundingPairsToPaint) {
-            addPaintableObjectsPairs(listOfPairs, 0, 1, _surroundingPairsToPaint);
-        }
+        addPaintableObjectsPairs(listOfPairs, 0, 1, _surroundingPairsToPaint);
 
         return true;
     }
 
     private boolean updateSingleBrackets() {
-        final BracketeerProcessingContainer cont = _processingThread.getBracketContainer();
+        final BracketeerProcessingContainer cont = _processing.getContainer();
         final List<SingleBracket> list = cont.getSingleBrackets();
 
         // do nothing if _surroundingPairsToPaint is equal to listOfPairs
@@ -741,15 +765,13 @@ implements CaretListener, Listener, PaintListener, IDisposable, IPainter, IProce
         }
 
         clearSingleBracketsToPaint();
-        synchronized (_singleBracketsToPaint) {
-            addPaintableObjectsSingles(list, _singleBracketsToPaint);
-        }
+        addPaintableObjectsSingles(list, _singleBracketsToPaint);
 
         return true;
     }
 
     private boolean updateHints() {
-        final BracketeerProcessingContainer cont = _processingThread.getBracketContainer();
+        final BracketeerProcessingContainer cont = _processing.getContainer();
 
         final ArrayList<PaintableHint> hintsToPaint = new ArrayList<>();
         final HintConfiguration conf = _conf.getHintConfiguration();
@@ -783,9 +805,8 @@ implements CaretListener, Listener, PaintListener, IDisposable, IPainter, IProce
             return false;
         }
 
-        synchronized (_hintsToPaint) {
-            _hintsToPaint = hintsToPaint;
-        }
+        // replaced, never changed in place
+        _hintsToPaint = hintsToPaint;
 
         return true;
     }
@@ -831,7 +852,7 @@ implements CaretListener, Listener, PaintListener, IDisposable, IPainter, IProce
             return false;
         }
 
-        final BracketeerProcessingContainer cont = _processingThread.getBracketContainer();
+        final BracketeerProcessingContainer cont = _processing.getContainer();
         final List<BracketsPair> listOfPairs = cont.getMatchingPairs(origCaret, 1);
         if (listOfPairs.isEmpty()) {
             return false;
@@ -849,19 +870,20 @@ implements CaretListener, Listener, PaintListener, IDisposable, IPainter, IProce
             return false;
         }
 
+        // use the hovered highlighting of the bracket when there is one, otherwise paint it as the first pair:
+        // the popup does not depend on "show matching pairs near the hover point" being enabled
         PaintableBracket paintBracket = null;
-        synchronized (_hoveredPairsToPaint) {
-            for (final PaintableBracket paintableBracket : _hoveredPairsToPaint) {
-                if (paintableBracket.getPosition().equals(pos)) {
-                    paintBracket = paintableBracket;
-                    break;
-                }
+        for (final PaintableBracket paintableBracket : _hoveredPairsToPaint) {
+            if (paintableBracket.getPosition().equals(pos)) {
+                paintBracket = paintableBracket;
+                break;
             }
         }
 
         if (paintBracket == null) {
-            Activator.log(Messages.BracketsHighlighter_MatchNotHighlighetd);
-            return false;
+            final ProcessorConfiguration.PairConfiguration pairConf = _conf.getPairConfiguration();
+            paintBracket = new PaintableBracket(pair.getOpeningBracket().getPositionRaw(), pairConf.getColor(true, 0), pairConf.getColor(false, 0),
+                    pairConf.getHighlightType(0));
         }
 
         try {
@@ -887,7 +909,7 @@ implements CaretListener, Listener, PaintListener, IDisposable, IPainter, IProce
         final int length = 4;
         final int startPoint = origCaret - 2;
 
-        final BracketeerProcessingContainer cont = _processingThread.getBracketContainer();
+        final BracketeerProcessingContainer cont = _processing.getContainer();
         List<BracketsPair> listOfPairs = cont.getMatchingPairs(startPoint, length);
         listOfPairs = sortPairs(listOfPairs);
 
@@ -901,19 +923,16 @@ implements CaretListener, Listener, PaintListener, IDisposable, IPainter, IProce
         }
 
         clearHoveredPairsToPaint();
-        synchronized (_hoveredPairsToPaint) {
-            addPaintableObjectsPairs(listOfPairs, 0, 1, _hoveredPairsToPaint);
-        }
+        addPaintableObjectsPairs(listOfPairs, 0, 1, _hoveredPairsToPaint);
 
         // TODO: optimize? (redraw only the needed sections)
         _textWidget.redraw();
 
-        // drawHighlights();
         return true;
     }
 
     private boolean showHoveredHint(final int origCaret) {
-        final BracketeerProcessingContainer cont = _processingThread.getBracketContainer();
+        final BracketeerProcessingContainer cont = _processing.getContainer();
         Hint hint = cont.getHint(origCaret);
         final HintConfiguration conf = _conf.getHintConfiguration();
         if (!conf.isShowOnHover()) {
@@ -1001,7 +1020,7 @@ implements CaretListener, Listener, PaintListener, IDisposable, IPainter, IProce
     }
 
     private void addPaintableObjectsSingles(final List<SingleBracket> listOfSingles, final List<PaintableBracket> paintableObjectsList) {
-        final Map<Annotation, Position> newMap = new HashMap<>();
+        final List<Position> unmatched = new ArrayList<>();
         for (final SingleBracket bracket : listOfSingles) {
             final Position pos = bracket.getPositionRaw();
             final RGB fg = _conf.getSingleBracketConfiguration().getColor(true);
@@ -1009,39 +1028,12 @@ implements CaretListener, Listener, PaintListener, IDisposable, IPainter, IProce
             final String highlightType = _conf.getSingleBracketConfiguration().getHighlightType();
             paintableObjectsList.add(new PaintableBracket(pos, fg, bg, highlightType));
 
-            if (_conf.getSingleBracketConfiguration().getAnnotate() && _resource != null && _annotationMap != null) {
-                try {
-                    final IMarker marker = _resource.createMarker("bracketeer3.unmatchedBracket.marker"); //$NON-NLS-1$
-
-                    final SimpleMarkerAnnotation ma = new SimpleMarkerAnnotation("bracketeer3.unmatchedBracket.annotation", //$NON-NLS-1$
-                            marker);
-
-                    final Position newPos = new Position(pos.getOffset());
-                    newMap.put(ma, newPos);
-                } catch (final CoreException e) {
-                    Activator.log(e);
-                }
+            if (_conf.getSingleBracketConfiguration().getAnnotate()) {
+                unmatched.add(pos);
             }
         }
 
-        final Set<Annotation> oldKeySet = _annotationMap.keySet();
-        if (!oldKeySet.isEmpty() || !newMap.isEmpty()) {
-            _annotationModel.connect(_doc);
-
-            if (_annotationModel instanceof IAnnotationModelExtension) {
-                ((IAnnotationModelExtension) _annotationModel).replaceAnnotations(oldKeySet.toArray(new Annotation[oldKeySet.size()]), newMap);
-            } else {
-                for (final Annotation annotation : oldKeySet) {
-                    _annotationModel.removeAnnotation(annotation);
-                }
-                for (final Entry<Annotation, Position> mapEntry : newMap.entrySet()) {
-                    _annotationModel.addAnnotation(mapEntry.getKey(), mapEntry.getValue());
-                }
-            }
-
-            _annotationMap = newMap;
-            _annotationModel.disconnect(_doc);
-        }
+        _unmatchedAnnotations.update(unmatched);
     }
 
     private void clearPopup() {
@@ -1054,11 +1046,9 @@ implements CaretListener, Listener, PaintListener, IDisposable, IPainter, IProce
     }
 
     private boolean clearHoveredPairsToPaint() {
-        synchronized (_hoveredPairsToPaint) {
-            if (!_hoveredPairsToPaint.isEmpty()) {
-                _hoveredPairsToPaint.clear();
-                return true;
-            }
+        if (!_hoveredPairsToPaint.isEmpty()) {
+            _hoveredPairsToPaint.clear();
+            return true;
         }
         return false;
     }
@@ -1070,21 +1060,17 @@ implements CaretListener, Listener, PaintListener, IDisposable, IPainter, IProce
     }
 
     private boolean clearSurroundingPairsToPaint() {
-        synchronized (_surroundingPairsToPaint) {
-            if (!_surroundingPairsToPaint.isEmpty()) {
-                _surroundingPairsToPaint.clear();
-                return true;
-            }
+        if (!_surroundingPairsToPaint.isEmpty()) {
+            _surroundingPairsToPaint.clear();
+            return true;
         }
         return false;
     }
 
     private boolean clearSingleBracketsToPaint() {
-        synchronized (_singleBracketsToPaint) {
-            if (!_singleBracketsToPaint.isEmpty()) {
-                _singleBracketsToPaint.clear();
-                return true;
-            }
+        if (!_singleBracketsToPaint.isEmpty()) {
+            _singleBracketsToPaint.clear();
+            return true;
         }
         return false;
     }
@@ -1229,9 +1215,17 @@ implements CaretListener, Listener, PaintListener, IDisposable, IPainter, IProce
         return (int) Math.sqrt(Math.pow(p1.x - p2.x, 2) + Math.pow(p1.y - p2.y, 2));
     }
 
+    /** Without a widget/model mapping (no {@link ITextViewerExtension5}) both offsets are the same. */
+    private int widgetOffset2ModelOffset(final int widgetOffset) {
+        if (_sourceViewer instanceof final ITextViewerExtension5 extension) {
+            return extension.widgetOffset2ModelOffset(widgetOffset);
+        }
+        return widgetOffset;
+    }
+
     private int getCurrentCaretOffset() {
         int caret = _textWidget.getCaretOffset();
-        caret = ((ProjectionViewer) _sourceViewer).widgetOffset2ModelOffset(caret);
+        caret = widgetOffset2ModelOffset(caret);
         caret -= 1;
         return caret;
     }

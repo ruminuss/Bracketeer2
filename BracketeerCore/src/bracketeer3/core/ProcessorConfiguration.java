@@ -278,26 +278,34 @@ public class ProcessorConfiguration implements IPropertyChangeListener {
             return getIntAttr(type, PreferencesConstants.Hints.WhenToShow.MIN_LINES_DISTANCE);
         }
 
-        private String performEllipsis(final String type, String txt, final int maxLen) {
-            final String elip = getStringAttr(type, PreferencesConstants.Hints.Display.Ellipsis.ATTR);
+        private String performEllipsis(final String type, final String txt, final int maxLen) {
+            return ProcessorConfiguration.performEllipsis(txt, maxLen, getStringAttr(type, PreferencesConstants.Hints.Display.Ellipsis.ATTR));
+        }
 
-            if (txt.length() <= maxLen) {
-                return txt;
-            }
+    }
 
-            if (elip.equals(PreferencesConstants.Hints.Display.Ellipsis.VAL_END)) {
-                txt = txt.substring(0, maxLen - 3);
-                txt = txt + "..."; //$NON-NLS-1$
-            } else if (elip.equals(PreferencesConstants.Hints.Display.Ellipsis.VAL_MID)) {
-                final int partLen = (maxLen - 3) / 2;
-                txt = txt.substring(0, partLen) + "..." + txt.substring(txt.length() - (partLen + 1)); //$NON-NLS-1$
-            } else {
-                throw new IllegalArgumentException(Messages.ProcessorConfiguration_ErrUnkEllipsis + elip);
-            }
+    /** Shortens the text to at most {@code maxLen} characters (never below 4, the shortest "x..." form). Without a mode the text stays as is. */
+    static String performEllipsis(String txt, int maxLen, final String elip) {
+        if (elip == null) {
+            return txt;
+        }
+        maxLen = Math.max(maxLen, 4);
 
+        if (txt.length() <= maxLen) {
             return txt;
         }
 
+        if (elip.equals(PreferencesConstants.Hints.Display.Ellipsis.VAL_END)) {
+            txt = txt.substring(0, maxLen - 3);
+            txt = txt + "..."; //$NON-NLS-1$
+        } else if (elip.equals(PreferencesConstants.Hints.Display.Ellipsis.VAL_MID)) {
+            final int partLen = (maxLen - 3) / 2;
+            txt = txt.substring(0, partLen) + "..." + txt.substring(txt.length() - (maxLen - 3 - partLen)); //$NON-NLS-1$
+        } else {
+            throw new IllegalArgumentException(Messages.ProcessorConfiguration_ErrUnkEllipsis + elip);
+        }
+
+        return txt;
     }
 
     private final PairConfiguration _pairConf;
@@ -312,18 +320,23 @@ public class ProcessorConfiguration implements IPropertyChangeListener {
     private final List<String> _hintTypes;
 
     public ProcessorConfiguration(final IConfigurationElement confElement) {
+        this(confElement.getAttribute("name"), hintTypesOf(confElement)); //$NON-NLS-1$
+    }
+
+    /** A configuration of a processor without hint types, read from the same preference store. For tests. */
+    ProcessorConfiguration(final String processorName) {
+        this(processorName, List.of());
+    }
+
+    private ProcessorConfiguration(final String processorName, final List<String> hintTypes) {
         _pairConf = new PairConfiguration();
         _singleConf = new SingleBracketConfiguration();
         _hintConf = new HintConfiguration();
         _generalConf = new GeneralConfiguration();
 
-        _hintTypes = new ArrayList<>();
+        _hintTypes = new ArrayList<>(hintTypes);
 
-        _name = confElement.getAttribute("name"); //$NON-NLS-1$
-        final IConfigurationElement[] hints = confElement.getChildren("Hint"); //$NON-NLS-1$
-        for (final IConfigurationElement hint : hints) {
-            _hintTypes.add(hint.getAttribute("type")); //$NON-NLS-1$
-        }
+        _name = processorName;
 
         final List<IPreferenceStore> stores = new ArrayList<>();
         stores.add(Activator.getDefault().getPreferenceStore());
@@ -334,6 +347,14 @@ public class ProcessorConfiguration implements IPropertyChangeListener {
         _listeners = new LinkedList<>();
 
         updateConfiguartion();
+    }
+
+    private static List<String> hintTypesOf(final IConfigurationElement confElement) {
+        final List<String> ret = new ArrayList<>();
+        for (final IConfigurationElement hint : confElement.getChildren("Hint")) { //$NON-NLS-1$
+            ret.add(hint.getAttribute("type")); //$NON-NLS-1$
+        }
+        return ret;
     }
 
     public String getName() {
@@ -507,11 +528,11 @@ public class ProcessorConfiguration implements IPropertyChangeListener {
 
         final int pairIdx = PreferencesConstants.MAX_PAIRS + 1;
 
-        if (_prefStore.getBoolean(prefBase + PreferencesConstants.Highlights.getAttrPath(pairIdx + 1, false) + PreferencesConstants.Highlights.UseDefault)) {
+        if (_prefStore.getBoolean(prefBase + PreferencesConstants.Highlights.getAttrPath(pairIdx, false) + PreferencesConstants.Highlights.UseDefault)) {
             _singleConf.setHighlightType(defHighlightType);
         } else {
             _singleConf.setHighlightType(_prefStore
-                    .getString(prefBase + PreferencesConstants.Highlights.getAttrPath(pairIdx + 1, false) + PreferencesConstants.Highlights.HighlightTypeAttr));
+                    .getString(prefBase + PreferencesConstants.Highlights.getAttrPath(pairIdx, false) + PreferencesConstants.Highlights.HighlightTypeAttr));
         }
 
         _singleConf.setAnnotate(_prefStore.getBoolean(prefBase + PreferencesConstants.Annotations.Enable));

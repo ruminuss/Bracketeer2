@@ -33,26 +33,26 @@ Bracketeer2는 Eclipse 에디터의 괄호를 색칠하고, 닫는 괄호 옆에
 
 ## 동작 흐름
 
-에디터가 열리면 Core가 맞는 언어 처리기를 붙이고, 분석은 백그라운드 스레드가, 그리기는 UI 스레드가 맡는다.
+에디터가 열리면 Core가 맞는 언어 처리기를 붙이고, 분석은 Eclipse `Job`이, 결과 반영과 그리기는 UI 스레드가 맡는다.
 
 ```mermaid
 flowchart TD
     subgraph UI["UI 스레드 (Core)"]
         A["Activator.start<br/>PartListener.install()"] --> B["PartListener.hook<br/>에디터가 열리거나 활성화될 때"]
         B --> C["ProcessorsRegistry<br/>팩토리마다 createProcessorFor 질의"]
-        C --> D["BracketsHighlighter.Init<br/>캐럿·페인트 리스너 등록"]
-        G["containerUpdated → rebuild<br/>그릴 대상 갱신, asyncExec로 재그리기"] -->|캐럿 이동 때도 다시 그림| H["paintControl<br/>괄호 색과 힌트를 에디터에 그림"]
+        C --> D["BracketsHighlighter.Init<br/>DocumentProcessingFactory.create, 리스너 등록"]
+        X["container.apply<br/>세대가 최신일 때만 쌍·단일 괄호·힌트 반영"] -->|통지| G["containerUpdated → rebuild<br/>그릴 대상 갱신, 다시 그리기"]
+        G -->|캐럿 이동 때도 다시 그림| H["paintControl<br/>괄호 색과 힌트를 에디터에 그림"]
     end
-    subgraph BG["백그라운드 ProcessingThread"]
-        E["ProcessingThread.run<br/>편집이 250ms 멈출 때까지 대기"] --> F["processor.process(container)<br/>CDT/JDT: PairMatcher + AST 방문자"]
-        F -->|도중에 문서가 바뀌면 다시 실행| E
-        F --> X["container.updateComplete<br/>쌍·단일 괄호·힌트 반영"]
+    subgraph BG["문서별 Job (JobDocumentProcessing)"]
+        E["문서 변경 → 250ms 뒤 schedule<br/>DocumentRule로 같은 문서는 한 번에 하나"] --> F["processor.process(result)<br/>CDT/JDT: PairMatcher + AST 방문자"]
+        F -->|도중에 문서가 바뀌면 취소 후 다시 예약| E
     end
-    D -->|생성| E
-    X -->|통지| G
+    D -->|start| E
+    F -->|ProcessingResult, asyncExec| X
 ```
 
-분석 결과는 `BracketeerProcessingContainer`에 쌓인다. 문서 위치는 Eclipse `Position`으로 추적되므로, 편집 중에도 다음 분석 전까지 표시가 따라 움직인다. 캐럿이 움직이면 분석 없이 `caretMovedTo` → `updateSurroundingPairsToPaint`만 돌아 주변 괄호 색을 다시 고른다.
+분석 결과는 먼저 `ProcessingResult`에 모였다가, UI 스레드에서 `BracketeerProcessingContainer.apply`로 한 번에 반영된다. 반영은 기존 항목을 키로 찾는 해시 색인을 써서, 큰 파일에서도 수 ms 안에 끝난다. 컨테이너와 하이라이터는 UI 스레드에서만 다루므로 잠금이 없다. 문서 위치는 Eclipse `Position`으로 추적되므로, 편집 중에도 다음 분석 전까지 표시가 따라 움직인다. 캐럿이 움직이면 분석 없이 `caretMovedTo` → `updateSurroundingPairsToPaint`만 돌아 주변 괄호 색을 다시 고른다.
 
 ## 확장 포인트: 새 언어 지원 추가
 
@@ -61,7 +61,7 @@ flowchart TD
 1. 새 번들을 만들고 `Require-Bundle`에 `me.glindholm.plugin.bracketeer2.core`와 대상 에디터 번들을 넣는다.
 2. `IBracketeerProcessorsFactory`를 구현한다. `createProcessorFor(IEditorPart, IDocument)`는 지원하는 에디터면 처리기를, 아니면 `null`을 돌려준다. JDT는 에디터 클래스 이름(`CompilationUnitEditor`, `ClassFileEditor`)으로 판단한다.
 3. `BracketeerProcessor`를 상속해 `processDocument(IDocument, IBracketeerProcessingContainer)`를 구현한다. 문서를 분석해 `container.add(BracketsPair)`, `add(SingleBracket)`, `add(Hint)`로 결과를 넣는다.
-4. 문서가 바뀌면 `_cancelProcessing`이 켜지므로, 긴 루프 안에서 이 값을 확인해 일찍 빠져나온다.
+4. 문서가 바뀌거나 Job이 취소되면 `_cancelProcessing`이 켜지므로(`requestCancel()`), 긴 루프 안에서 이 값을 확인해 일찍 빠져나온다.
 5. `plugin.xml`에 `BracketeerProcessorsFactory` 요소를 등록한다. 속성은 `class`, `name`(설정 화면에 보이는 이름), `supportedBrackets`(예: `()[]<>{}`)이고, 자식 `Hint` 요소로 이 언어가 내는 힌트 종류(`type`)를 나열한다.
 
 한 에디터에 처리기 두 개가 응답하면 `ProcessorsRegistry`가 예외를 던지고 연결하지 않는다. 그래서 같은 에디터를 맡는 플러그인은 하나만 있어야 한다.
@@ -187,8 +187,7 @@ Java 21 변경은 Eclipse를 Java 17 이하로 실행하는 사용자에게서 �
 
 한계:
 
-- 매 변경마다 문서 전체를 다시 분석한다. `ProcessingThread.documentChanged()`에 부분 분석을 하라는 TODO가 남아 있다.
-- 문서 변경이 멈추길 250ms 단위 `Thread.sleep`으로 기다린다(폴링).
+- 매 변경마다 문서 전체를 다시 분석한다(부분 분석 없음).
 - JDT는 내부 클래스 이름 문자열(`org.eclipse.jdt.internal.ui.javaeditor.*`)로 에디터를 알아본다. JDT가 이름을 바꾸면 조용히 동작을 멈춘다.
 - CDT·JDT의 `CHeuristicScanner`, `JavaHeuristicScanner`는 Eclipse 내부 코드를 복사해 온 것이다. 원본이 바뀌어도 따라가지 않는다.
 - 색상 단계는 커서 주변 4단계가 최대다(`MAX_PAIRS`).

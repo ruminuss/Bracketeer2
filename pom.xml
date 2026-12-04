@@ -24,6 +24,7 @@
     <properties>
         <tycho.version>5.0.4</tycho.version>
         <ui.test.vmargs>-Xmx512m</ui.test.vmargs>
+        <stage1.excludedGroups>old-code-fails</stage1.excludedGroups>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
 
         <!-- Required properties for releasing -->
@@ -240,6 +241,7 @@
                 <artifactId>tycho-surefire-plugin</artifactId>
                 <configuration>
                     <failIfNoTests>true</failIfNoTests>
+                    <excludedGroups>${stage1.excludedGroups}</excludedGroups>
                     <!--<showEclipseLog>true</showEclipseLog> -->
                     <!--<testFailureIgnore>true</testFailureIgnore> -->
                     <argLine>${ui.test.vmargs}</argLine>

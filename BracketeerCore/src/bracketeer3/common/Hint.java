@@ -10,6 +10,8 @@
  *******************************************************************************/
 package bracketeer3.common;
 
+import java.util.Objects;
+
 import org.eclipse.jface.text.Position;
 
 public class Hint {
@@ -22,7 +24,7 @@ public class Hint {
     public Hint(final String type, final int originOffset, final int hintOffset, final String txt) {
         _originPosition = new Position(originOffset, 1);
         _hintPosition = new Position(hintOffset, 1);
-        _str = txt.replaceAll("\\s*[\r|\n]+\\s*", " "); //$NON-NLS-1$ //$NON-NLS-2$
+        _str = txt.replaceAll("\\s*[\\r\\n]+\\s*", " "); //$NON-NLS-1$ //$NON-NLS-2$
         _type = type;
     }
 
@@ -74,6 +76,11 @@ public class Hint {
 
         return _str.equals(other._str) && _type.equals(other._type) && _originPosition.equals(other._originPosition)
                 && _hintPosition.equals(other._hintPosition);
+    }
+
+    @Override
+    public int hashCode() {
+        return Objects.hash(_str, _type, _originPosition, _hintPosition);
     }
 
 }

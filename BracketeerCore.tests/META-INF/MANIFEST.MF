@@ -5,4 +5,5 @@ Bundle-SymbolicName: bracketeer3.core.tests
 Bundle-Version: 1.0.0.qualifier
 Fragment-Host: bracketeer3.core
 Bundle-RequiredExecutionEnvironment: JavaSE-21
-Import-Package: org.junit.jupiter.api;version="5.10.0"
+Import-Package: org.junit.jupiter.api;version="5.10.0",
+ org.junit.jupiter.api.function;version="5.10.0"

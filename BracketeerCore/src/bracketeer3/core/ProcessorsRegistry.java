@@ -49,25 +49,6 @@ public class ProcessorsRegistry {
         }
     }
 
-//	public static List<String> getPluginNames()
-//	{
-//	    List<String> ret = new LinkedList<String>();
-//
-//	    IConfigurationElement[] config = Platform.getExtensionRegistry()
-//                .getConfigurationElementsFor(PROC_FACTORY_ID);
-//
-//        for (IConfigurationElement element : config) {
-//            try {
-//                String name = element.getAttribute("name");
-//                ret.add(name);
-//            } catch (Exception e) {
-//                Activator.log(e);
-//            }
-//        }
-//
-//        return ret;
-//	}
-
     public BracketeerProcessorInfo findProcessorFor(final IEditorPart part, final IDocument doc) {
         BracketeerProcessorInfo processorInfoFound = null;
 

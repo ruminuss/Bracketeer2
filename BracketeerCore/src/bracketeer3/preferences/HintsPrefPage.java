@@ -317,6 +317,7 @@ public class HintsPrefPage extends ChangingFieldsPrefPage implements IWorkbenchP
 
             final Composite composite_19 = new Composite(composite_18, SWT.NONE);
             spinner = new SpinnerFieldEditor(basePref + PreferencesConstants.Hints.Display.MAX_LENGTH, Messages.HintsPrefPage_MaxLen, composite_19);
+            spinner.getSpinner().setMinimum(4); // "x..." is the shortest ellipsis result
             addField(spinner);
             addDynamicFE(tabInfo, spinner, PreferencesConstants.Hints.Display.MAX_LENGTH);
 
@@ -364,20 +365,6 @@ public class HintsPrefPage extends ChangingFieldsPrefPage implements IWorkbenchP
 
             for (final String type : tabInfo._hintsList.getItems()) {
                 final String basePref = PreferencesConstants.Hints.preferencePath(tabInfo._name, type);
-
-//                _prefNames.add(basePref + PreferencesConstants.Hints.Display.MAX_LENGTH);
-//                _prefNames.add(basePref + PreferencesConstants.Hints.Display.STRIP_WHITESPACE);
-//                _prefNames.add(basePref + PreferencesConstants.Hints.Display.USE_DEFAULT);
-//                _prefNames.add(basePref + PreferencesConstants.Hints.Display.Ellipsis.ATTR);
-//
-//                _prefNames.add(basePref + PreferencesConstants.Hints.Font.BG_COLOR);
-//                _prefNames.add(basePref + PreferencesConstants.Hints.Font.FG_COLOR);
-//                _prefNames.add(basePref + PreferencesConstants.Hints.Font.ITALIC);
-//                _prefNames.add(basePref + PreferencesConstants.Hints.Font.USE_DEFAULT);
-//
-//                _prefNames.add(basePref + PreferencesConstants.Hints.WhenToShow.MIN_LINES_DISTANCE);
-//                _prefNames.add(basePref + PreferencesConstants.Hints.WhenToShow.USE_DEFAULT);
-//                _prefNames.add(basePref + PreferencesConstants.Hints.WhenToShow.Criteria.ATTR);
 
                 for (final FEInfo feInfo : tabInfo._dynamicFe) {
                     _prefNames.add(basePref + feInfo._attrSuffix);
