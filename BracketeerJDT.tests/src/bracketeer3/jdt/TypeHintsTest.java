@@ -92,6 +92,7 @@ public class TypeHintsTest {
         final int close = src.indexOf(">>");
         assertAnglePair(c, src, src.indexOf("<List"), close + 1);
         assertAnglePair(c, src, src.indexOf("<String"), close);
+        assertEquals(2, anglePairCount(c, src), () -> "angle pairs among " + c.pairOffsets());
     }
 
     @Test
@@ -101,6 +102,19 @@ public class TypeHintsTest {
         final int diamond = src.indexOf("<>");
         assertAnglePair(c, src, diamond, diamond + 1);
         assertAnglePair(c, src, src.indexOf("<String>"), src.indexOf("String>") + 6);
+        assertEquals(2, anglePairCount(c, src), () -> "angle pairs among " + c.pairOffsets());
+    }
+
+    /**
+     * A comment between the type name and '<' puts the first non-blank character after the name on the comment,
+     * not on '<': the pair is left out rather than placed on the wrong character.
+     */
+    @Test
+    void commentBeforeTypeArgumentsGivesNoWrongPair() {
+        final String src = "import java.util.*;\nclass A {\n    List /*c*/ <String> l;\n}\n";
+        final RecordingContainer c = process(src);
+        assertNoWrongAnglePair(c, src);
+        assertEquals(0, anglePairCount(c, src), () -> "angle pairs among " + c.pairOffsets());
     }
 
     private static RecordingContainer process(final String src) {
@@ -128,6 +142,11 @@ public class TypeHintsTest {
         assertEquals('<', src.charAt(open), "open char at " + open);
         assertEquals('>', src.charAt(close), "close char at " + close);
         assertTrue(c.pairOffsets().contains(open + "-" + close), () -> "pair " + open + "-" + close + " among " + c.pairOffsets());
+        assertNoWrongAnglePair(c, src);
+    }
+
+    /** No '<>' pair points at a character that is not '<' or '>'. */
+    private static void assertNoWrongAnglePair(final RecordingContainer c, final String src) {
         final List<BracketsPair> pairs = c.pairs();
         for (final BracketsPair p : pairs) {
             final int o = p.getOpeningBracket().getPositionRaw().getOffset();
@@ -139,5 +158,16 @@ public class TypeHintsTest {
             }
             assertFalse(src.charAt(o) == '(' && src.charAt(e) == '>', "mixed pair");
         }
+    }
+
+    /** The number of pairs that open on '<'. */
+    private static int anglePairCount(final RecordingContainer c, final String src) {
+        int count = 0;
+        for (final BracketsPair p : c.pairs()) {
+            if (src.charAt(p.getOpeningBracket().getPositionRaw().getOffset()) == '<') {
+                count++;
+            }
+        }
+        return count;
     }
 }
