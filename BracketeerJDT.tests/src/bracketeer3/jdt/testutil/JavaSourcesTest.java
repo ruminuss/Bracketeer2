@@ -35,7 +35,11 @@ public class JavaSourcesTest {
     @Test
     void processFindsPairsAndHints() {
         final String src = "class A { void f() { for (;;) { break; } } }";
-        final RecordingContainer c = JavaSources.process(src);
+        final RecordingContainer c;
+        try (JdtErrorLogGuard guard = new JdtErrorLogGuard()) {
+            c = JavaSources.process(src);
+            assertEquals(0, guard.errors(), () -> "error log: " + guard.notAllowed());
+        }
         assertTrue(c.pairOffsets().contains(src.indexOf('{') + "-" + src.lastIndexOf('}')), "class braces: " + c.pairOffsets());
         assertTrue(c.pairOffsets().contains(src.indexOf("f(") + 1 + "-" + (src.indexOf("f(") + 2)), "method parens: " + c.pairOffsets());
         assertTrue(c.pairOffsets().contains(src.indexOf("{ for") + "-" + src.lastIndexOf("} }")), "method braces: " + c.pairOffsets());

@@ -11,6 +11,7 @@
 package bracketeer3.jdt;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.Arrays;
@@ -28,7 +29,7 @@ import bracketeer3.jdt.testutil.RecordingContainer;
 /** Measures the processor's own work (bracket scan plus visit) on a ~9,500 line source; prints BENCHMARK lines. */
 public class JdtProcessingBenchmarkTest {
     private static final int WARMUPS = 3;
-    private static final int RUNS = 10;
+    private static final int RUNS = 30;
     private static final long LIMIT_MS = 5000;
 
     @Test
@@ -38,6 +39,14 @@ public class JdtProcessingBenchmarkTest {
         final CompilationUnit cu = JavaSources.parse(src, true);
 
         try (JdtErrorLogGuard guard = new JdtErrorLogGuard()) {
+            final RecordingContainer fullOut = new RecordingContainer();
+            ProcessorTestAccess.create(doc, (d, m) -> cu).process(fullOut);
+            assertFalse(fullOut.pairs().isEmpty(), "full run produced no pairs");
+            assertFalse(fullOut.hints().isEmpty(), "full run produced no hints");
+            final RecordingContainer bracketsOut = new RecordingContainer();
+            ProcessorTestAccess.create(doc, (d, m) -> null).process(bracketsOut);
+            assertFalse(bracketsOut.pairs().isEmpty(), "brackets run produced no pairs");
+
             final long full = median(ProcessorTestAccess.create(doc, (d, m) -> cu));
             final long brackets = median(ProcessorTestAccess.create(doc, (d, m) -> null));
             System.out.println("BENCHMARK jdt full median=" + full);
