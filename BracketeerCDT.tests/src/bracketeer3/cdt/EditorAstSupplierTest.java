@@ -25,6 +25,7 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 
 import org.eclipse.cdt.core.CCorePlugin;
@@ -79,8 +80,16 @@ public class EditorAstSupplierTest {
     @AfterEach
     void tearDown() throws CoreException {
         _page.closeAllEditors(false);
+        CoreException first = null;
         for (final ICProject p : _projects) {
-            CppProjects.delete(p);
+            try {
+                CppProjects.delete(p);
+            } catch (final CoreException e) {
+                first = first == null ? e : first;
+            }
+        }
+        if (first != null) {
+            throw first;
         }
     }
 
@@ -109,7 +118,7 @@ public class EditorAstSupplierTest {
 
     @Test
     void inactiveRegionMatchesCEditor() throws Exception {
-        final String src = "#include \"config.h\"\n#if FOO_VERSION < 3\nint g() { (\n#endif\n"; //$NON-NLS-1$
+        final String src = "#include \"config.h\"\n#if FOO_VERSION < 3\nint g() { (\n#endif\nint h() { ) }\n"; //$NON-NLS-1$
         try (CdtErrorLogGuard guard = new CdtErrorLogGuard()) {
             final ICProject project = createProject(IPDOMManager.ID_FAST_INDEXER);
             CppProjects.createFile(project, "config.h", CONFIG_H); //$NON-NLS-1$
@@ -123,6 +132,10 @@ public class EditorAstSupplierTest {
             assertEquals(Source.INDEXED, supplierOf(processor).lastSource());
             final int lonely = src.indexOf("{ (") + 2; //$NON-NLS-1$
             assertFalse(container.singleOffsets().contains(lonely), () -> "'(' in the inactive region: " + container.singleOffsets()); //$NON-NLS-1$
+            // positive control: the unmatched ')' in the active code is reported, so the processing ran
+            final int active = src.indexOf(") }"); //$NON-NLS-1$
+            assertTrue(container.singleOffsets().contains(active), () -> "')' in the active code: " + container.singleOffsets()); //$NON-NLS-1$
+            assertEquals(1, container.singleOffsets().size(), () -> "single brackets: " + container.singleOffsets()); //$NON-NLS-1$
             assertNoLog(guard);
         }
     }
@@ -278,6 +291,41 @@ public class EditorAstSupplierTest {
 
             assertFalse(ran.get(), "action not called"); //$NON-NLS-1$
             assertEquals(Source.NONE, supplier.lastSource());
+            assertNoLog(guard);
+        }
+    }
+
+    /** Cancelled while waiting for the index lock (after the check at the start): no parse, no action. */
+    @Test
+    void cancelledAfterLockDoesNotRunAction() throws Exception {
+        try (CdtErrorLogGuard guard = new CdtErrorLogGuard()) {
+            final ICProject project = createProject(IPDOMManager.ID_FAST_INDEXER);
+            final IFile main = CppProjects.createFile(project, "main.cpp", "int f() {\n}\n"); //$NON-NLS-1$ //$NON-NLS-2$
+            joinIndexer(project);
+
+            final IEditorPart editor = openEditor(main);
+            final EditorAstSupplier supplier = new EditorAstSupplier(editor);
+            final IDocument doc = documentOf(editor);
+            final AtomicBoolean ran = new AtomicBoolean();
+            // not cancelled at the start, cancelled at every later look
+            final AtomicInteger looks = new AtomicInteger();
+            final MutableBool cancel = new MutableBool(false) {
+                @Override
+                public boolean get() {
+                    return looks.incrementAndGet() > 1;
+                }
+            };
+
+            runOffUiThread(() -> {
+                supplier.withAst(doc, cancel, ast -> ran.set(true));
+                return null;
+            });
+
+            assertEquals(2, looks.get(), "the flag was looked at at the start and after the lock"); //$NON-NLS-1$
+            assertFalse(ran.get(), "action not called"); //$NON-NLS-1$
+            assertEquals(Source.NONE, supplier.lastSource());
+            // the lock was released: the indexer needs the write lock
+            joinIndexer(project);
             assertNoLog(guard);
         }
     }

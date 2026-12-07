@@ -27,8 +27,6 @@ import org.eclipse.cdt.core.dom.ast.IASTPreprocessorIfdefStatement;
 import org.eclipse.cdt.core.dom.ast.IASTPreprocessorIfndefStatement;
 import org.eclipse.cdt.core.dom.ast.IASTPreprocessorStatement;
 import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-//import org.eclipse.cdt.internal.core.model.ASTCache;
-//import org.eclipse.cdt.internal.ui.editor.ASTProvider;
 import org.eclipse.jface.text.BadLocationException;
 import org.eclipse.jface.text.IDocument;
 import org.eclipse.jface.text.IRegion;
@@ -42,28 +40,6 @@ public class BracketeerCdtProcessor extends BracketeerProcessor {
     private IDocument _doc;
 
     private final AstSupplier _astSupplier;
-
-//    @SuppressWarnings("restriction")
-//    class AstRunner implements ASTCache.ASTRunnable
-//    {
-//        IBracketeerProcessingContainer _container;
-//
-//        public AstRunner(IBracketeerProcessingContainer container)
-//        {
-//            _container = container;
-//        }
-//
-//        @Override
-//        public IStatus runOnAST(ILanguage lang, IASTTranslationUnit ast) throws CoreException
-//        {
-//            ClosingBracketHintVisitor visitor = new ClosingBracketHintVisitor(_container,
-//                                                                              _cancelProcessing,
-//                                                                              _hintConf);
-//            ast.accept(visitor);
-//            return Status.OK_STATUS;
-//        }
-//
-//    }
 
     public BracketeerCdtProcessor(final IEditorPart part, final IDocument doc) {
         this(doc, new EditorAstSupplier(part));
@@ -108,22 +84,14 @@ public class BracketeerCdtProcessor extends BracketeerProcessor {
         }
     }
 
-//    @SuppressWarnings("restriction")
     private void processAst(final IASTTranslationUnit ast, final IBracketeerProcessingContainer container) {
         if (ast == null) {
             return;
         }
 
-//        AstRunner runner = new AstRunner(container);
-//        ASTProvider provider = CUIPlugin.getDefault().getASTProvider();
-//
-//        if( provider.runOnAST(_celem, ASTProvider.WAIT_ACTIVE_ONLY, null, runner) == Status.OK_STATUS)
-//            return;
-
         final ClosingBracketHintVisitor visitor = new ClosingBracketHintVisitor(container, _doc, _cancelProcessing, _hintConf);
 
         ast.accept(visitor);
-        // runner.runOnAST(null, ast);
 
         final IASTPreprocessorStatement[] stmts = ast.getAllPreprocessorStatements();
         final PreprocessorVisitor preVisotor = new PreprocessorVisitor(container, _doc, _cancelProcessing, _hintConf);
@@ -214,7 +182,6 @@ public class BracketeerCdtProcessor extends BracketeerProcessor {
             }
         }
         if (inInactiveCode) {
-            // handle unterminated #if - http://bugs.eclipse.org/255018
             final int inactiveCodeEnd = doc.getLength();
             positions.add(createInactiveCodePosition(doc, inactiveCodeStart, inactiveCodeEnd, true));
         }
@@ -243,7 +210,6 @@ public class BracketeerCdtProcessor extends BracketeerProcessor {
                 }
             }
         } catch (final BadLocationException x) {
-            // concurrent modification?
         }
         return new Position(startOffset, endOffset - startOffset);
     }

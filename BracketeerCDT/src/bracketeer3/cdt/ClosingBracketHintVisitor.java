@@ -350,9 +350,7 @@ public class ClosingBracketHintVisitor extends ASTVisitor {
             int endLoc = -1;
             if (!showIfHint) {
                 final IASTFileLocation elseLocation = elseClause.getFileLocation();
-                if (elseLocation == null) {
-                    showIfHint = false;
-                } else {
+                if (elseLocation != null) {
                     if (elseLocation.getStartingLineNumber() != thenClause.getFileLocation().getEndingLineNumber()) {
                         showIfHint = true;
                     }

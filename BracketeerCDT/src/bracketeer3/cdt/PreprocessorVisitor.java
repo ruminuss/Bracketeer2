@@ -107,8 +107,9 @@ public class PreprocessorVisitor {
             }
             final int open = matcher.end() - 1;
             final int close = text.indexOf('>', open + 1);
-            if (close < 0 || text.indexOf('\n', open) >= 0 && text.indexOf('\n', open) < close
-                    || text.indexOf('\r', open) >= 0 && text.indexOf('\r', open) < close) {
+            final int lf = text.indexOf('\n', open);
+            final int cr = text.indexOf('\r', open);
+            if (close < 0 || lf >= 0 && lf < close || cr >= 0 && cr < close) {
                 return;
             }
             _container.add(new BracketsPair(start + open, '<', start + close, '>'));

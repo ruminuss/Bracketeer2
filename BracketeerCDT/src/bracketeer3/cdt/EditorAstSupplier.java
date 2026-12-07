@@ -88,6 +88,10 @@ final class EditorAstSupplier implements AstSupplier {
             return;
         }
         try {
+            if (cancel.get()) {
+                // cancelled while waiting for the lock: the result would be discarded anyway
+                return;
+            }
             final IASTTranslationUnit ast = parse(tu, index, INDEXED_STYLE);
             _lastSource = ast == null ? Source.NONE : Source.INDEXED;
             action.run(ast);
@@ -102,7 +106,9 @@ final class EditorAstSupplier implements AstSupplier {
         if (input == null) {
             return null;
         }
-        ICElement element = CUIPlugin.getDefault().getWorkingCopyManager().getWorkingCopy(input);
+        // the plugin is gone during shutdown: no working copy then
+        final CUIPlugin plugin = CUIPlugin.getDefault();
+        ICElement element = plugin == null ? null : plugin.getWorkingCopyManager().getWorkingCopy(input);
         if (element == null) {
             element = CDTUITools.getEditorInputCElement(input);
         }

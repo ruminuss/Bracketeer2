@@ -46,6 +46,20 @@ public final class CppProjects {
         final IProject project = ResourcesPlugin.getWorkspace().getRoot().getProject(name);
         final NullProgressMonitor monitor = new NullProgressMonitor();
         project.create(monitor);
+        try {
+            return setUp(project, indexerId, monitor);
+        } catch (final CoreException | RuntimeException e) {
+            try {
+                project.delete(true, true, null);
+            } catch (final CoreException | RuntimeException suppressed) {
+                e.addSuppressed(suppressed);
+            }
+            throw e;
+        }
+    }
+
+    private static ICProject setUp(final IProject project, final String indexerId, final NullProgressMonitor monitor)
+            throws CoreException {
         project.open(monitor);
         // a project with a CDT owner and no build system: its source root is the project folder. A project made by
         // createCDTProject without a build system has no configuration, hence no source entries, and its index
