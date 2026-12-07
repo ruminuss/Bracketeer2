@@ -187,6 +187,7 @@ implements CaretListener, Listener, PaintListener, IDisposable, IPainter, IProce
         _conf = conf;
         processor.setHintConf(conf.getHintConfiguration());
         _doc = doc;
+        ProcessingTimer.mark("H", _doc); //$NON-NLS-1$
 
         final boolean editable = _textWidget.getEditable();
 
@@ -404,6 +405,7 @@ implements CaretListener, Listener, PaintListener, IDisposable, IPainter, IProce
 
     @Override
     public void paintControl(final PaintEvent event) {
+        final long paintStart = ProcessingTimer.enabled() ? System.nanoTime() : 0L;
         try {
             final IRegion region = computeClippingRegion(event);
             if (region == null) {
@@ -434,8 +436,14 @@ implements CaretListener, Listener, PaintListener, IDisposable, IPainter, IProce
                 }
             }
 
+            // The clipping region covers whole lines and a hint is drawn on the line of its bracket, so a hint whose
+            // bracket is outside the region cannot be painted; skip it before computing widget ranges (thousands of
+            // hints in a large file made every paint take up to a second).
             boolean hoveredHintPainted = false;
             for (PaintableHint paintObj : _hintsToPaint) {
+                if (!paintObj.getPosition().overlapsWith(startOfset, length)) {
+                    continue;
+                }
                 if (_hoveredHintToPaint != null && _hoveredHintToPaint.getPosition().equals(paintObj.getPosition())) {
                     paintObj = _hoveredHintToPaint;
                     hoveredHintPainted = true;
@@ -449,6 +457,10 @@ implements CaretListener, Listener, PaintListener, IDisposable, IPainter, IProce
             }
         } catch (final Exception e) {
             Activator.log(e);
+        } finally {
+            if (paintStart != 0L) {
+                ProcessingTimer.mark("P", _doc, System.nanoTime() - paintStart); //$NON-NLS-1$
+            }
         }
     }
 
