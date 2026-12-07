@@ -126,10 +126,14 @@ public class ScopeHintsTest {
 
     @Test
     void lambdaInLoopKeepsBreakHint() {
-        final String src = "void f() { for (;;) { auto l = [](){ int z = 0; }; break; } }"; //$NON-NLS-1$
+        // a break inside the lambda (outside any loop of its own) must not attach to the outer loop
+        final String src = "void f() { for (;;) { auto l = [](){ break; }; break; } }"; //$NON-NLS-1$
         try (CdtErrorLogGuard guard = new CdtErrorLogGuard()) {
             final RecordingContainer out = CppSources.process(src);
-            assertNotNull(hintAt(out, "break-for", src, "break;")); //$NON-NLS-1$ //$NON-NLS-2$
+            final List<Hint> breaks = out.hintsOfType("break-for"); //$NON-NLS-1$
+            assertEquals(1, breaks.size(), String.valueOf(out.hints()));
+            assertEquals(src.lastIndexOf("break;") + "break;".length() - 1, breaks.get(0).getHintPositionRaw().getOffset()); //$NON-NLS-1$ //$NON-NLS-2$
+            assertEquals("for(  )", breaks.get(0).getTxt()); //$NON-NLS-1$
             assertNoLog(guard);
         }
     }
@@ -172,9 +176,11 @@ public class ScopeHintsTest {
 
     @Test
     void ifWithoutThenClauseDoesNotLog() {
-        final String src = "void f(int a) { if (a) }"; //$NON-NLS-1$
+        final String src = "void f(int a) { if (a) } void g() { for(;;) { break; } }"; //$NON-NLS-1$
         try (CdtErrorLogGuard guard = new CdtErrorLogGuard()) {
-            CppSources.process(src);
+            final RecordingContainer out = CppSources.process(src);
+            assertEquals(0, out.hintsOfType("if").size(), String.valueOf(out.hints())); //$NON-NLS-1$
+            assertNotNull(hintAt(out, "break-for", src, "break;")); //$NON-NLS-1$ //$NON-NLS-2$
             assertNoLog(guard);
         }
     }
