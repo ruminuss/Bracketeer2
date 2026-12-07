@@ -10,8 +10,13 @@
  *******************************************************************************/
 package bracketeer3.jdt;
 
+import org.eclipse.jdt.ui.JavaUI;
+import org.eclipse.jdt.ui.text.IJavaPartitions;
 import org.eclipse.jface.text.IDocument;
+import org.eclipse.jface.text.IDocumentExtension3;
 import org.eclipse.ui.IEditorPart;
+import org.eclipse.ui.IWorkbenchPartSite;
+import org.eclipse.ui.texteditor.ITextEditor;
 
 import bracketeer3.extensionpoint.BracketeerProcessor;
 import bracketeer3.extensionpoint.IBracketeerProcessorsFactory;
@@ -21,19 +26,28 @@ public class BracketeerProcessorsFactory implements IBracketeerProcessorsFactory
     public BracketeerProcessorsFactory() {
     }
 
+    /**
+     * Accepts Java editors, i.e. text editors opened with the Java editor ids whose document carries the Java partitioner. Java editors install it for compilation
+     * units, for class files with attached source and for {@code .java} files outside Java projects; without a type
+     * root the processor then handles the brackets only.
+     */
     @Override
     public BracketeerProcessor createProcessorFor(final IEditorPart part, final IDocument doc) {
-        try {
-            if (part.getClass().getName().equals("org.eclipse.jdt.internal.ui.javaeditor.ClassFileEditor") || //$NON-NLS-1$
-                    part.getClass().getName().equals("org.eclipse.jdt.internal.ui.javaeditor.CompilationUnitEditor") || //$NON-NLS-1$
-                    part.getClass().getSuperclass().getName().equals("org.eclipse.jdt.internal.ui.javaeditor.CompilationUnitEditor") || //$NON-NLS-1$
-                    part.getClass().getSuperclass().getName().equals("org.eclipse.jdt.internal.ui.javaeditor.ClassFileEditor")) //$NON-NLS-1$
-            {
-                return new BracketeerJdtProcessor(part, doc);
-            }
-        } catch (final Exception e) {
+        if (part instanceof ITextEditor && isJavaEditorSite(part) && doc instanceof final IDocumentExtension3 ext
+                && ext.getDocumentPartitioner(IJavaPartitions.JAVA_PARTITIONING) != null) {
+            return new BracketeerJdtProcessor(part, doc);
         }
         return null;
+    }
+
+    /**
+     * A plain text editor on a {@code .java} file also gets the Java partitioner (via the document setup
+     * participant), so the partitioning alone does not tell the editors apart.
+     */
+    private static boolean isJavaEditorSite(final IEditorPart part) {
+        final IWorkbenchPartSite site = part.getSite();
+        final String id = site == null ? null : site.getId();
+        return JavaUI.ID_CU_EDITOR.equals(id) || JavaUI.ID_CF_EDITOR.equals(id);
     }
 
 }
