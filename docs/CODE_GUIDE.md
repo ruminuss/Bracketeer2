@@ -45,12 +45,17 @@ flowchart TD
         G -->|캐럿 이동 때도 다시 그림| H["paintControl<br/>괄호 색과 힌트를 에디터에 그림"]
     end
     subgraph BG["문서별 Job (JobDocumentProcessing)"]
-        E["문서 변경 → 250ms 뒤 schedule<br/>DocumentRule로 같은 문서는 한 번에 하나"] --> F["processor.process(result)<br/>CDT/JDT: PairMatcher + AST 방문자"]
+        E["문서 변경 → 250ms 뒤 schedule<br/>DocumentRule로 같은 문서는 한 번에 하나"] --> F["processor.process(result)<br/>CDT: PairMatcher + AST 방문자<br/>JDT: BracketScanner + AST 방문자"]
         F -->|도중에 문서가 바뀌면 취소 후 다시 예약| E
     end
     D -->|start| E
     F -->|ProcessingResult, asyncExec| X
 ```
+
+JDT 처리기(`BracketeerJdtProcessor`)는 두 단계로 돈다.
+
+1. `BracketScanner`가 문서를 한 번 훑어 `()[]{}` 짝과 짝 없는 괄호를 찾는다. 기본 영역(코드)은 문서 전체가 괄호 종류별 스택을 함께 쓰고, 문자열·주석·텍스트 블록 영역은 영역마다 새 스택을 쓴다. 짝 없는 괄호는 코드 영역에서만 표시한다.
+2. `EditorAstSupplier`가 AST를 구한다. 실행마다 에디터 입력에서 타입 루트를 새로 구하고, 에디터가 이미 만들어 둔 공유 AST(`SharedASTProvider.WAIT_NO`)가 있고 길이가 문서와 같으면 그것을 쓴다. 없으면 기다리지 않고 문법 오류 복구를 켠 `ASTParser`로 직접 파싱한다. `CancelMonitor`가 처리 취소 플래그를 진행 모니터로 넘겨 취소된 실행은 파싱하지 않는다. `ClosingBracketHintVisitor`는 AST를 읽기만 하며(공유 AST일 수 있음) 메서드·람다·초기화 블록마다 범위 스택을 따로 쌓아 `break`·`continue`·switch 힌트를 붙이고, `<>` 짝은 실제 `<`·`>` 글자 위치에 넣는다. 위치가 문서와 맞지 않는 노드는 그 항목만 건너뛴다. 처리 취소는 문서가 처리 중에 바뀐 경우에만 일어난다.
 
 분석 결과는 먼저 `ProcessingResult`에 모였다가, UI 스레드에서 `BracketeerProcessingContainer.apply`로 한 번에 반영된다. 반영은 기존 항목을 키로 찾는 해시 색인을 써서, 큰 파일에서도 수 ms 안에 끝난다. 컨테이너와 하이라이터는 UI 스레드에서만 다루므로 잠금이 없다. 문서 위치는 Eclipse `Position`으로 추적되므로, 편집 중에도 다음 분석 전까지 표시가 따라 움직인다. 캐럿이 움직이면 분석 없이 `caretMovedTo` → `updateSurroundingPairsToPaint`만 돌아 주변 괄호 색을 다시 고른다.
 
@@ -59,7 +64,7 @@ flowchart TD
 새 에디터를 지원하려면 Core를 고치지 않고 플러그인 하나를 새로 만들어 확장 포인트 `me.glindholm.plugin.bracketeer2.processorsFactory`에 등록하면 된다. CDT·JDT 플러그인이 정확히 이 방식으로 붙어 있다.
 
 1. 새 번들을 만들고 `Require-Bundle`에 `me.glindholm.plugin.bracketeer2.core`와 대상 에디터 번들을 넣는다.
-2. `IBracketeerProcessorsFactory`를 구현한다. `createProcessorFor(IEditorPart, IDocument)`는 지원하는 에디터면 처리기를, 아니면 `null`을 돌려준다. JDT는 에디터 클래스 이름(`CompilationUnitEditor`, `ClassFileEditor`)으로 판단한다.
+2. `IBracketeerProcessorsFactory`를 구현한다. `createProcessorFor(IEditorPart, IDocument)`는 지원하는 에디터면 처리기를, 아니면 `null`을 돌려준다. JDT는 텍스트 에디터이면서, 사이트 ID가 Java 에디터(`JavaUI.ID_CU_EDITOR`, `JavaUI.ID_CF_EDITOR`)이고, 문서에 Java 영역 분할기(`IJavaPartitions.JAVA_PARTITIONING`)가 있을 때만 처리기를 준다. 일반 텍스트 에디터로 연 `.java`에도 이 분할기가 붙기 때문에 ID도 함께 본다.
 3. `BracketeerProcessor`를 상속해 `processDocument(IDocument, IBracketeerProcessingContainer)`를 구현한다. 문서를 분석해 `container.add(BracketsPair)`, `add(SingleBracket)`, `add(Hint)`로 결과를 넣는다.
 4. 문서가 바뀌거나 Job이 취소되면 `_cancelProcessing`이 켜지므로(`requestCancel()`), 긴 루프 안에서 이 값을 확인해 일찍 빠져나온다.
 5. `plugin.xml`에 `BracketeerProcessorsFactory` 요소를 등록한다. 속성은 `class`, `name`(설정 화면에 보이는 이름), `supportedBrackets`(예: `()[]<>{}`)이고, 자식 `Hint` 요소로 이 언어가 내는 힌트 종류(`type`)를 나열한다.
@@ -188,8 +193,8 @@ Java 21 변경은 Eclipse를 Java 17 이하로 실행하는 사용자에게서 �
 한계:
 
 - 매 변경마다 문서 전체를 다시 분석한다(부분 분석 없음).
-- JDT는 내부 클래스 이름 문자열(`org.eclipse.jdt.internal.ui.javaeditor.*`)로 에디터를 알아본다. JDT가 이름을 바꾸면 조용히 동작을 멈춘다.
-- CDT·JDT의 `CHeuristicScanner`, `JavaHeuristicScanner`는 Eclipse 내부 코드를 복사해 온 것이다. 원본이 바뀌어도 따라가지 않는다.
+- JDT는 Java 에디터의 표준 ID로 에디터를 알아본다. 다른 ID로 등록된 서드파티 Java 에디터에는 붙지 않는다.
+- CDT의 `CHeuristicScanner`는 Eclipse 내부 코드를 복사해 온 것이다. 원본이 바뀌어도 따라가지 않는다. (JDT는 2단계에서 `BracketScanner`로 바꿨다.)
 - 색상 단계는 커서 주변 4단계가 최대다(`MAX_PAIRS`).
 - Java 21 미만 JVM에서는 로드되지 않는다.
 

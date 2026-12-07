@@ -8,6 +8,7 @@
 #   Groups without such a T3 (redraw skipped or run still stale) are counted as "NoT3", not paired with anything.
 #   For a burst, T1Run = number of T1 from the group's first T0 up to the next group's first T0 (or the end).
 # Latency and U are reported separately for single edits and bursts, skipping the first -Skip samples.
+# Run_ms = T2 - T1 of each processing run (the run's own work), median and mean, first -Skip runs skipped.
 # Usage: pwsh Summarize-Timing.ps1 -Csv <file> [-Skip 5] [-GapMs 500] [-BurstMin 20]
 param(
     [Parameter(Mandatory = $true)][string]$Csv,
@@ -42,12 +43,13 @@ foreach ($g in ($rows | Group-Object Doc)) {
     $t3 = [System.Collections.Generic.List[object]]::new()   # @{T=; RunStart=}
     $t0s = [System.Collections.Generic.List[long]]::new()
     $us = [System.Collections.Generic.List[double]]::new()
+    $runs = [System.Collections.Generic.List[double]]::new()
     $lastT1 = $null; $doneT1 = $null
     foreach ($e in $ev) {
         switch ($e.Ev) {
             'T0' { $t0s.Add($e.T) }
             'T1' { $t1s.Add($e.T); $lastT1 = $e.T }
-            'T2' { $doneT1 = $lastT1 }
+            'T2' { $doneT1 = $lastT1; if ($null -ne $lastT1) { $runs.Add(($e.T - $lastT1) / 1e6) } }
             'T3' { $t3.Add([pscustomobject]@{ T = $e.T; RunStart = $doneT1 }) }
             'U' { $us.Add($e.Val / 1e6) }
         }
@@ -85,16 +87,19 @@ foreach ($g in ($rows | Group-Object Doc)) {
 
     $ls = @($single | Select-Object -Skip $Skip | Sort-Object)
     $us2 = @($us | Select-Object -Skip $Skip | Sort-Object)
+    $rs = @($runs | Select-Object -Skip $Skip | Sort-Object)
+    $rMean = if ($rs.Count) { ($rs | Measure-Object -Average).Average } else { [double]::NaN }
     $latRows += [pscustomobject][ordered]@{
         Doc = $g.Name; Groups = $groups.Count; Single = $single.Count + $noT3Single; NoT3 = $noT3Single; LatN = $ls.Count
         LatMedian_ms = Get-Round (Get-Percentile $ls 0.5) 1; LatP95_ms = Get-Round (Get-Percentile $ls 0.95) 1
         UN = $us2.Count; UMedian_ms = Get-Round (Get-Percentile $us2 0.5) 2; UP95_ms = Get-Round (Get-Percentile $us2 0.95) 2
+        RunN = $rs.Count; RunMedian_ms = Get-Round (Get-Percentile $rs 0.5) 1; RunMean_ms = Get-Round $rMean 1
     }
     $totals += [pscustomobject][ordered]@{ Doc = $g.Name; T1Total = $t1s.Count; BurstsNoT3 = $noT3Burst }
 }
 
 'Single edits (groups of < {0} T0), first {1} skipped:' -f $BurstMin, $Skip
-$latRows | Format-Table -AutoSize | Out-String -Width 200
+$latRows | Format-Table -Property * -AutoSize | Out-String -Width 200
 'Bursts (groups of >= {0} T0): T1Run is the number of processing runs during the burst:' -f $BurstMin
 if ($burstRows.Count) { $burstRows | Format-Table -AutoSize | Out-String -Width 200 } else { '(none)' }
 'Totals:'
