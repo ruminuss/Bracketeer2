@@ -10,6 +10,7 @@
  *******************************************************************************/
 package bracketeer3.cdt;
 
+import org.eclipse.core.runtime.ILog;
 import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.Platform;
 import org.eclipse.core.runtime.Status;
@@ -53,15 +54,20 @@ public class Activator implements BundleActivator {
      * @param e
      */
     public static void log(final Throwable e) {
-        Platform.getLog(context.getBundle()).log(getStatus(e));
+        getLog().log(getStatus(e));
     }
 
     public static void log(final Throwable e, final String str) {
-        Platform.getLog(context.getBundle()).log(getStatus(e, str));
+        getLog().log(getStatus(e, str));
     }
 
     public static void log(final String message) {
-        Platform.getLog(context.getBundle()).log(new Status(IStatus.ERROR, PLUGIN_ID, message));
+        getLog().log(new Status(IStatus.ERROR, PLUGIN_ID, message));
+    }
+
+    private static ILog getLog() {
+        final BundleContext ctx = context;
+        return ctx != null ? Platform.getLog(ctx.getBundle()) : Platform.getLog(Activator.class);
     }
 
     public static void trace(final String message) {
