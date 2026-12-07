@@ -10,6 +10,11 @@
  *******************************************************************************/
 package bracketeer3.cdt.testutil;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.Map;
+
 import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
 import org.eclipse.cdt.core.dom.ast.gnu.c.GCCLanguage;
 import org.eclipse.cdt.core.dom.ast.gnu.cpp.GPPLanguage;
@@ -52,6 +57,34 @@ public final class CppSources {
             return lang.getASTTranslationUnit(FileContent.create(file, src.toCharArray()), new ScannerInfo(),
                     IncludeFileContentProvider.getEmptyFilesProvider(), null, 0, new DefaultLogService());
         } catch (final CoreException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /**
+     * Parses {@code src} as {@code main.cpp} in a new temporary folder that also holds the given files, so its
+     * quoted includes are read from disk and their nodes become part of the AST (no index skips them).
+     */
+    public static RecordingContainer processWithIncludes(final String src, final Map<String, String> files) {
+        try {
+            final java.nio.file.Path dir = Files.createTempDirectory("bracketeer3-cdt"); //$NON-NLS-1$
+            try {
+                for (final Map.Entry<String, String> f : files.entrySet()) {
+                    Files.writeString(dir.resolve(f.getKey()), f.getValue(), StandardCharsets.UTF_8);
+                }
+                final String main = dir.resolve("main.cpp").toString(); //$NON-NLS-1$
+                final IASTTranslationUnit ast = GPPLanguage.getDefault().getASTTranslationUnit(FileContent.create(main, src.toCharArray()),
+                        new ScannerInfo(), IncludeFileContentProvider.getSavedFilesProvider(), null, 0, new DefaultLogService());
+                final RecordingContainer container = new RecordingContainer();
+                ProcessorTestAccess.create(document(src), () -> ast).process(container);
+                return container;
+            } finally {
+                for (final String name : files.keySet()) {
+                    Files.deleteIfExists(dir.resolve(name));
+                }
+                Files.deleteIfExists(dir);
+            }
+        } catch (final IOException | CoreException e) {
             throw new IllegalStateException(e);
         }
     }

@@ -138,13 +138,26 @@ public class ClosingBracketHintVisitor extends ASTVisitor {
         }
     }
 
+    /**
+     * The location of a node in this document, or null when it has none or comes from another file (a header, or
+     * a file included in a function body): offsets in another file mean nothing in this document.
+     */
+    private static IASTFileLocation locationInFile(final IASTNode node) {
+        if (node == null || !node.isPartOfTranslationUnitFile()) {
+            return null;
+        }
+        return node.getFileLocation();
+    }
+
+    /** The start offset of the node in this document, -1 if it has none (see {@link #locationInFile}). */
     private static int offsetOf(final IASTNode node) {
-        final IASTFileLocation location = node.getFileLocation();
+        final IASTFileLocation location = locationInFile(node);
         return location == null ? -1 : location.getNodeOffset();
     }
 
+    /** The offset of the last character of the node in this document, -1 if it has none. */
     private static int endOffsetOf(final IASTNode node) {
-        final IASTFileLocation location = node.getFileLocation();
+        final IASTFileLocation location = locationInFile(node);
         return location == null ? -1 : location.getNodeOffset() + location.getNodeLength() - 1;
     }
 
@@ -339,8 +352,8 @@ public class ClosingBracketHintVisitor extends ASTVisitor {
 
                     // if the else looks like this "} else {", then show the hint on the "{"
                     if (!showIfHint && !(elseClause instanceof IASTIfStatement)) {
-                        endLoc = elseLocation.getNodeOffset();
-                        showIfHint = true;
+                        endLoc = offsetOf(elseClause);
+                        showIfHint = endLoc >= 0; // not for an else from another file
                     }
                 }
             }

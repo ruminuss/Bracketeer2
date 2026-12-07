@@ -87,7 +87,8 @@ public class PreprocessorVisitor {
             if (_cancelProcessing.get()) {
                 break;
             }
-            if (stmt.getFileLocation() == null) {
+            // a directive of another file (a header, or a file included in a function body) is not in this document
+            if (stmt.getFileLocation() == null || !stmt.isPartOfTranslationUnitFile()) {
                 continue;
             }
 

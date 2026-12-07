@@ -26,13 +26,9 @@ import org.eclipse.cdt.core.dom.ast.IASTPreprocessorIfdefStatement;
 import org.eclipse.cdt.core.dom.ast.IASTPreprocessorIfndefStatement;
 import org.eclipse.cdt.core.dom.ast.IASTPreprocessorStatement;
 import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.eclipse.cdt.core.model.ICElement;
-import org.eclipse.cdt.core.model.ITranslationUnit;
 //import org.eclipse.cdt.internal.core.model.ASTCache;
 //import org.eclipse.cdt.internal.ui.editor.ASTProvider;
-import org.eclipse.cdt.ui.CDTUITools;
 import org.eclipse.cdt.ui.text.ICPartitions;
-import org.eclipse.core.runtime.CoreException;
 import org.eclipse.jface.text.BadLocationException;
 import org.eclipse.jface.text.IDocument;
 import org.eclipse.jface.text.IRegion;
@@ -86,7 +82,7 @@ public class BracketeerCdtProcessor extends BracketeerProcessor {
 //    }
 
     public BracketeerCdtProcessor(final IEditorPart part, final IDocument doc) {
-        this(doc, editorSupplier(CDTUITools.getEditorInputCElement(part.getEditorInput())));
+        this(doc, new EditorAstSupplier(part));
     }
 
     BracketeerCdtProcessor(final IDocument doc, final AstSupplier astSupplier) {
@@ -97,24 +93,9 @@ public class BracketeerCdtProcessor extends BracketeerProcessor {
         _doc = doc;
     }
 
-    /** Parses the translation unit of the editor input (found when the processor is created) on every run. */
-    private static AstSupplier editorSupplier(final ICElement celem) {
-        return (doc, cancel, action) -> action.run(parseEditorAst(celem));
-    }
-
-    private static IASTTranslationUnit parseEditorAst(final ICElement celem) {
-        try {
-            if (celem == null) {
-                return null;
-            }
-
-            final ITranslationUnit tu = (ITranslationUnit) celem;
-            return tu.getAST(null, ITranslationUnit.AST_SKIP_ALL_HEADERS | ITranslationUnit.AST_CONFIGURE_USING_SOURCE_CONTEXT
-                    | ITranslationUnit.AST_SKIP_TRIVIAL_EXPRESSIONS_IN_AGGREGATE_INITIALIZERS | ITranslationUnit.AST_PARSE_INACTIVE_CODE);
-        } catch (final CoreException e) {
-            Activator.log(e);
-            return null;
-        }
+    /** The supplier of the AST; for tests. */
+    AstSupplier astSupplier() {
+        return _astSupplier;
     }
 
     private BracketsPair getMatchingPair(int offset) throws BadLocationException {
