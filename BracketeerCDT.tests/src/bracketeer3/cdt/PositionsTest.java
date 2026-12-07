@@ -43,7 +43,7 @@ public class PositionsTest {
             + "using std::string; using std::vector; using std::map;\n" //$NON-NLS-1$
             + "template<class T> T make(T v);\n"; //$NON-NLS-1$
 
-    /** Runs only the AST visitor (the heuristic bracket matcher may add its own pairs for '<' and '>'). */
+    /** Runs only the AST visitor. */
     private static RecordingContainer visitorOnly(final String src) {
         final IASTTranslationUnit ast = CppSources.parse(src);
         final RecordingContainer out = new RecordingContainer();
