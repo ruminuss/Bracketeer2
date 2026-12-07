@@ -11,24 +11,31 @@
 package bracketeer3.cdt;
 
 import java.util.Stack;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import org.eclipse.cdt.core.dom.ast.IASTFileLocation;
 import org.eclipse.cdt.core.dom.ast.IASTPreprocessorElifStatement;
 import org.eclipse.cdt.core.dom.ast.IASTPreprocessorElseStatement;
 import org.eclipse.cdt.core.dom.ast.IASTPreprocessorEndifStatement;
 import org.eclipse.cdt.core.dom.ast.IASTPreprocessorIfStatement;
+import org.eclipse.cdt.core.dom.ast.IASTPreprocessorIncludeStatement;
 import org.eclipse.cdt.core.dom.ast.IASTPreprocessorIfdefStatement;
 import org.eclipse.cdt.core.dom.ast.IASTPreprocessorIfndefStatement;
 import org.eclipse.cdt.core.dom.ast.IASTPreprocessorStatement;
 import org.eclipse.jface.text.BadLocationException;
 import org.eclipse.jface.text.IDocument;
 
+import bracketeer3.common.BracketsPair;
 import bracketeer3.common.Hint;
 import bracketeer3.common.IBracketeerProcessingContainer;
 import bracketeer3.common.IHintConfiguration;
 import bracketeer3.common.MutableBool;
 
 public class PreprocessorVisitor {
+    /** The start of an angle-bracket include: the directive name, then '<'. */
+    private static final Pattern ANGLE_INCLUDE = Pattern.compile("^#[ \\t]*(?:include_next|include|import)[ \\t]*<"); //$NON-NLS-1$
+
     MutableBool _cancelProcessing;
     IDocument _doc;
     IBracketeerProcessingContainer _container;
@@ -82,6 +89,36 @@ public class PreprocessorVisitor {
         }
     }
 
+    /**
+     * Pairs the '<' of {@code #include <x>} with the first '>' after it, read from the document itself. Quoted
+     * includes, macro includes and anything that does not look like that get no pair.
+     */
+    private void addIncludeBrackets(final IASTFileLocation location) {
+        final int start = location.getNodeOffset();
+        final int length = location.getNodeLength();
+        if (start < 0 || length <= 0 || start + length > _doc.getLength()) {
+            return;
+        }
+        try {
+            final String text = _doc.get(start, length);
+            final Matcher matcher = ANGLE_INCLUDE.matcher(text);
+            if (!matcher.find()) {
+                return;
+            }
+            final int open = matcher.end() - 1;
+            final int close = text.indexOf('>', open + 1);
+            if (close < 0 || text.indexOf('\n', open) >= 0 && text.indexOf('\n', open) < close
+                    || text.indexOf('\r', open) >= 0 && text.indexOf('\r', open) < close) {
+                return;
+            }
+            _container.add(new BracketsPair(start + open, '<', start + close, '>'));
+        } catch (final BadLocationException e) {
+            if (Activator.DEBUG) {
+                Activator.log(e);
+            }
+        }
+    }
+
     public void visit(final IASTPreprocessorStatement[] stmts) {
         for (final IASTPreprocessorStatement stmt : stmts) {
             if (_cancelProcessing.get()) {
@@ -92,7 +129,9 @@ public class PreprocessorVisitor {
                 continue;
             }
 
-            if (stmt instanceof IASTPreprocessorIfStatement) {
+            if (stmt instanceof IASTPreprocessorIncludeStatement) {
+                addIncludeBrackets(stmt.getFileLocation());
+            } else if (stmt instanceof IASTPreprocessorIfStatement) {
                 final StringBuilder str = new StringBuilder();
                 str.append("if( "); //$NON-NLS-1$
                 str.append(stripEolBackslash(((IASTPreprocessorIfStatement) stmt).getCondition()));

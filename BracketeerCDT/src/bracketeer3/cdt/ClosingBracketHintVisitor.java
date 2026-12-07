@@ -21,6 +21,7 @@ import java.util.Set;
 
 import org.eclipse.cdt.core.dom.ast.ASTVisitor;
 import org.eclipse.cdt.core.dom.ast.IASTBreakStatement;
+import org.eclipse.cdt.core.dom.ast.IASTCastExpression;
 import org.eclipse.cdt.core.dom.ast.IASTCaseStatement;
 import org.eclipse.cdt.core.dom.ast.IASTCompositeTypeSpecifier;
 import org.eclipse.cdt.core.dom.ast.IASTCompoundStatement;
@@ -43,6 +44,7 @@ import org.eclipse.cdt.core.dom.ast.IASTParameterDeclaration;
 import org.eclipse.cdt.core.dom.ast.IASTSimpleDeclaration;
 import org.eclipse.cdt.core.dom.ast.IASTStandardFunctionDeclarator;
 import org.eclipse.cdt.core.dom.ast.IASTStatement;
+import org.eclipse.cdt.core.dom.ast.IASTTypeId;
 import org.eclipse.cdt.core.dom.ast.IASTSwitchStatement;
 import org.eclipse.cdt.core.dom.ast.IASTWhileStatement;
 import org.eclipse.cdt.core.dom.ast.gnu.c.ICASTKnRFunctionDeclarator;
@@ -51,7 +53,10 @@ import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTIfStatement;
 import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTLambdaExpression;
 import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTRangeBasedForStatement;
 import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTSwitchStatement;
+import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTCastExpression;
+import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTTemplateDeclaration;
 import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTTemplateId;
+import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTTemplateParameter;
 import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTWhileStatement;
 import org.eclipse.jface.text.BadLocationException;
 import org.eclipse.jface.text.IDocument;
@@ -165,6 +170,8 @@ public class ClosingBracketHintVisitor extends ASTVisitor {
     public int visit(final IASTExpression expression) {
         if (expression instanceof ICPPASTLambdaExpression) {
             _scopeStacks.push(new ArrayDeque<>());
+        } else if (expression instanceof ICPPASTCastExpression) {
+            addCastBrackets((ICPPASTCastExpression) expression);
         }
         return shouldContinue();
     }
@@ -438,6 +445,9 @@ public class ClosingBracketHintVisitor extends ASTVisitor {
         if (declaration instanceof IASTFunctionDefinition) {
             _scopeStacks.push(new ArrayDeque<>());
         }
+        if (declaration instanceof ICPPASTTemplateDeclaration) {
+            addTemplateDeclarationBrackets((ICPPASTTemplateDeclaration) declaration);
+        }
         try {
             if (declaration instanceof IASTFunctionDefinition) {
                 visitFunc((IASTFunctionDefinition) declaration);
@@ -542,12 +552,70 @@ public class ClosingBracketHintVisitor extends ASTVisitor {
         if (nameEnd < 0 || close < 0) {
             return;
         }
+        addAnglePair(skipWhitespaceForward(nameEnd + 1), close);
+    }
 
+    /**
+     * Pairs the '<' before the first template parameter with the '>' after the last one. {@code template<>}
+     * has no parameter to anchor on and gets no pair.
+     */
+    private void addTemplateDeclarationBrackets(final ICPPASTTemplateDeclaration declaration) {
+        final ICPPASTTemplateParameter[] parameters = declaration.getTemplateParameters();
+        if (parameters == null || parameters.length == 0) {
+            return;
+        }
+        final int first = offsetOf(parameters[0]);
+        final int last = endOffsetOf(parameters[parameters.length - 1]);
+        if (first < 0 || last < 0) {
+            return;
+        }
+        addAnglePair(skipWhitespaceBackward(first - 1), skipWhitespaceForward(last + 1));
+    }
+
+    /** Pairs the '<' before the type id of a C++ cast ({@code static_cast<T>(x)}) with the '>' after it. */
+    private void addCastBrackets(final ICPPASTCastExpression cast) {
+        if (cast.getOperator() == IASTCastExpression.op_cast) {
+            return;
+        }
+        final IASTTypeId typeId = cast.getTypeId();
+        final int first = offsetOf(typeId);
+        final int last = endOffsetOf(typeId);
+        if (first < 0 || last < 0) {
+            return;
+        }
+        addAnglePair(skipWhitespaceBackward(first - 1), skipWhitespaceForward(last + 1));
+    }
+
+    /** The first offset at or after {@code offset} that is not whitespace (may be the document length). */
+    private int skipWhitespaceForward(int offset) {
         try {
-            int open = nameEnd + 1;
-            while (open < close && open < _doc.getLength() && Character.isWhitespace(_doc.getChar(open))) {
-                open++;
+            while (offset >= 0 && offset < _doc.getLength() && Character.isWhitespace(_doc.getChar(offset))) {
+                offset++;
             }
+        } catch (final BadLocationException e) {
+            return -1;
+        }
+        return offset;
+    }
+
+    /** The last offset at or before {@code offset} that is not whitespace (may be -1). */
+    private int skipWhitespaceBackward(int offset) {
+        try {
+            while (offset >= 0 && offset < _doc.getLength() && Character.isWhitespace(_doc.getChar(offset))) {
+                offset--;
+            }
+        } catch (final BadLocationException e) {
+            return -1;
+        }
+        return offset;
+    }
+
+    /**
+     * Adds the '<' '>' pair when both offsets are in the document and really hold these characters (a comment in
+     * between or a macro would put something else there): no pair is better than a wrong one.
+     */
+    private void addAnglePair(final int open, final int close) {
+        try {
             if (!fits(open, close) || open == close || _doc.getChar(open) != '<' || _doc.getChar(close) != '>') {
                 return;
             }
