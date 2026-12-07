@@ -30,10 +30,14 @@ import org.eclipse.jface.text.IDocument;
 import org.eclipse.jface.text.source.SourceViewer;
 import org.eclipse.swt.SWT;
 import org.eclipse.swt.custom.StyledText;
+import org.eclipse.swt.events.PaintEvent;
+import org.eclipse.swt.graphics.GC;
+import org.eclipse.swt.graphics.Image;
 import org.eclipse.swt.graphics.RGB;
 import org.eclipse.swt.layout.FillLayout;
 import org.eclipse.swt.widgets.Composite;
 import org.eclipse.swt.widgets.Display;
+import org.eclipse.swt.widgets.Event;
 import org.eclipse.swt.widgets.Shell;
 import org.eclipse.ui.IEditorInput;
 import org.eclipse.ui.IEditorSite;
@@ -445,12 +449,28 @@ public class ApplyPerformanceTest {
             text.setTopIndex(doc.getNumberOfLines() / 2);
             final int paints = 10;
             final int before = values(csv, "P").size(); //$NON-NLS-1$
-            for (int k = 0; k < paints; k++) {
-                text.redraw();
-                text.update();
+            // call paintControl directly with the viewport as clipping area: OS paint events are not delivered
+            // reliably in headless CI (xvfb), and the cost being measured is entirely inside paintControl
+            final Image image = new Image(_display, 800, 600);
+            final GC gc = new GC(image);
+            try {
+                for (int k = 0; k < paints; k++) {
+                    final Event e = new Event();
+                    e.widget = text;
+                    e.display = _display;
+                    e.gc = gc;
+                    e.x = 0;
+                    e.y = 0;
+                    e.width = 800;
+                    e.height = 600;
+                    highlighter.paintControl(new PaintEvent(e));
+                }
+            } finally {
+                gc.dispose();
+                image.dispose();
             }
             final List<Long> p = values(csv, "P"); //$NON-NLS-1$
-            assertTrue(p.size() - before >= paints / 2, "paints recorded: " + (p.size() - before)); //$NON-NLS-1$
+            assertEquals(paints, p.size() - before, "paints recorded"); //$NON-NLS-1$
             final long[] ms = p.subList(before, p.size()).stream().mapToLong(v -> v / 1_000_000).sorted().toArray();
             System.out.println("ApplyPerformanceTest: paint " + Arrays.toString(ms) + " ms"); //$NON-NLS-1$ //$NON-NLS-2$
             final long median = ms[ms.length / 2];
