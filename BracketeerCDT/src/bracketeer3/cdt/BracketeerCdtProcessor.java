@@ -154,10 +154,10 @@ public class BracketeerCdtProcessor extends BracketeerProcessor {
             if (partName.equals(partition)) {
                 return null;
             }
-            for (final Position pos : inactiveCode) {
-                if (pos.includes(offset)) {
-                    return null;
-                }
+        }
+        for (final Position pos : inactiveCode) {
+            if (pos.includes(charOffset)) {
+                return null;
             }
         }
 
@@ -210,7 +210,7 @@ public class BracketeerCdtProcessor extends BracketeerProcessor {
     }
 
 //    @SuppressWarnings("restriction")
-    private void processAst(final IASTTranslationUnit ast, final IBracketeerProcessingContainer container) throws BadLocationException {
+    private void processAst(final IASTTranslationUnit ast, final IBracketeerProcessingContainer container) {
         if (ast == null) {
             return;
         }
@@ -221,13 +221,13 @@ public class BracketeerCdtProcessor extends BracketeerProcessor {
 //        if( provider.runOnAST(_celem, ASTProvider.WAIT_ACTIVE_ONLY, null, runner) == Status.OK_STATUS)
 //            return;
 
-        final ClosingBracketHintVisitor visitor = new ClosingBracketHintVisitor(container, _cancelProcessing, _hintConf);
+        final ClosingBracketHintVisitor visitor = new ClosingBracketHintVisitor(container, _doc, _cancelProcessing, _hintConf);
 
         ast.accept(visitor);
         // runner.runOnAST(null, ast);
 
         final IASTPreprocessorStatement[] stmts = ast.getAllPreprocessorStatements();
-        final PreprocessorVisitor preVisotor = new PreprocessorVisitor(container, _cancelProcessing, _hintConf);
+        final PreprocessorVisitor preVisotor = new PreprocessorVisitor(container, _doc, _cancelProcessing, _hintConf);
         preVisotor.visit(stmts);
     }
 

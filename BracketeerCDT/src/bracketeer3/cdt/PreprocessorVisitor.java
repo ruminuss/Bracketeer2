@@ -21,6 +21,7 @@ import org.eclipse.cdt.core.dom.ast.IASTPreprocessorIfdefStatement;
 import org.eclipse.cdt.core.dom.ast.IASTPreprocessorIfndefStatement;
 import org.eclipse.cdt.core.dom.ast.IASTPreprocessorStatement;
 import org.eclipse.jface.text.BadLocationException;
+import org.eclipse.jface.text.IDocument;
 
 import bracketeer3.common.Hint;
 import bracketeer3.common.IBracketeerProcessingContainer;
@@ -29,6 +30,7 @@ import bracketeer3.common.MutableBool;
 
 public class PreprocessorVisitor {
     MutableBool _cancelProcessing;
+    IDocument _doc;
     IBracketeerProcessingContainer _container;
     IHintConfiguration _hintConf;
 
@@ -44,7 +46,9 @@ public class PreprocessorVisitor {
 
     Stack<CondInfo> _stack;
 
-    public PreprocessorVisitor(final IBracketeerProcessingContainer container, final MutableBool cancelProcessing, final IHintConfiguration hintConf) {
+    public PreprocessorVisitor(final IBracketeerProcessingContainer container, final IDocument doc, final MutableBool cancelProcessing,
+            final IHintConfiguration hintConf) {
+        _doc = doc;
         _cancelProcessing = cancelProcessing;
         _container = container;
         _hintConf = hintConf;
@@ -61,10 +65,30 @@ public class PreprocessorVisitor {
         return str.replaceAll("\\\\(\\s*[\r|\n])", "$1"); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
-    public void visit(final IASTPreprocessorStatement[] stmts) throws BadLocationException {
+    /** Adds the hint from the opening directive to the end of the closing one, unless it does not fit the document. */
+    private void addHint(final CondInfo cond, final IASTPreprocessorStatement closing) {
+        final IASTFileLocation location = closing.getFileLocation();
+        final int startLoc = cond._fileLoc.getNodeOffset();
+        final int endLoc = location.getNodeOffset() + location.getNodeLength() - 1;
+        if (startLoc < 0 || startLoc > endLoc || endLoc >= _doc.getLength()) {
+            return;
+        }
+        try {
+            _container.add(new Hint("preprocess", startLoc, endLoc, cond._cond)); //$NON-NLS-1$
+        } catch (final BadLocationException e) {
+            if (Activator.DEBUG) {
+                Activator.log(e);
+            }
+        }
+    }
+
+    public void visit(final IASTPreprocessorStatement[] stmts) {
         for (final IASTPreprocessorStatement stmt : stmts) {
             if (_cancelProcessing.get()) {
                 break;
+            }
+            if (stmt.getFileLocation() == null) {
+                continue;
             }
 
             if (stmt instanceof IASTPreprocessorIfStatement) {
@@ -94,10 +118,7 @@ public class PreprocessorVisitor {
                 }
 
                 if (cond != null) {
-                    final IASTFileLocation location = stmt.getFileLocation();
-                    final int endLoc = location.getNodeOffset() + location.getNodeLength() - 1;
-                    final int startLoc = cond._fileLoc.getNodeOffset();
-                    _container.add(new Hint("preprocess", startLoc, endLoc, cond._cond)); //$NON-NLS-1$
+                    addHint(cond, stmt);
                 }
 
                 final StringBuilder str = new StringBuilder();
@@ -116,10 +137,7 @@ public class PreprocessorVisitor {
                 str.append("else_of_"); //$NON-NLS-1$
 
                 if (cond != null) {
-                    final IASTFileLocation location = stmt.getFileLocation();
-                    final int endLoc = location.getNodeOffset() + location.getNodeLength() - 1;
-                    final int startLoc = cond._fileLoc.getNodeOffset();
-                    _container.add(new Hint("preprocess", startLoc, endLoc, cond._cond)); //$NON-NLS-1$
+                    addHint(cond, stmt);
                     str.append(cond._cond);
                 }
 
@@ -131,10 +149,7 @@ public class PreprocessorVisitor {
 
                 final CondInfo cond = _stack.pop();
 
-                final IASTFileLocation location = stmt.getFileLocation();
-                final int endLoc = location.getNodeOffset() + location.getNodeLength() - 1;
-                final int startLoc = cond._fileLoc.getNodeOffset();
-                _container.add(new Hint("preprocess", startLoc, endLoc, cond._cond)); //$NON-NLS-1$
+                addHint(cond, stmt);
             }
         }
     }
