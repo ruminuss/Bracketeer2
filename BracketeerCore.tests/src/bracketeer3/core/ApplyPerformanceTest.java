@@ -29,9 +29,15 @@ import org.eclipse.jface.text.Document;
 import org.eclipse.jface.text.IDocument;
 import org.eclipse.jface.text.source.SourceViewer;
 import org.eclipse.swt.SWT;
+import org.eclipse.swt.custom.StyledText;
+import org.eclipse.swt.events.PaintEvent;
+import org.eclipse.swt.graphics.GC;
+import org.eclipse.swt.graphics.Image;
 import org.eclipse.swt.graphics.RGB;
+import org.eclipse.swt.layout.FillLayout;
 import org.eclipse.swt.widgets.Composite;
 import org.eclipse.swt.widgets.Display;
+import org.eclipse.swt.widgets.Event;
 import org.eclipse.swt.widgets.Shell;
 import org.eclipse.ui.IEditorInput;
 import org.eclipse.ui.IEditorSite;
@@ -71,6 +77,8 @@ public class ApplyPerformanceTest {
     private static final long SINGLE_APPLY_BOUND_MS = 500;
     /** Bound for the U value (apply plus highlighter) measured as in production. */
     private static final long U_BOUND_MS = 50;
+    /** Bound for one paint of the visible part of a large document with hints shown. */
+    private static final long PAINT_BOUND_MS = 20;
     private static final long WAIT_MS = 20_000;
     private static final String PROCESSOR = "Test"; //$NON-NLS-1$
     private static final String TIMING_PROP = "bracketeer3.timing"; //$NON-NLS-1$
@@ -318,6 +326,11 @@ public class ApplyPerformanceTest {
     }
 
     private static List<Long> uValues(final Path csv) throws Exception {
+        return values(csv, "U"); //$NON-NLS-1$
+    }
+
+    /** Values of the given event in the timing CSV. */
+    private static List<Long> values(final Path csv, final String event) throws Exception {
         ProcessingTimer.flush();
         final List<Long> ret = new ArrayList<>();
         if (!Files.exists(csv)) {
@@ -325,7 +338,7 @@ public class ApplyPerformanceTest {
         }
         for (final String line : Files.readAllLines(csv)) {
             final String[] cols = line.split(","); //$NON-NLS-1$
-            if (cols.length == 4 && "U".equals(cols[1])) { //$NON-NLS-1$
+            if (cols.length == 4 && event.equals(cols[1])) {
                 ret.add(Long.parseLong(cols[3]));
             }
         }
@@ -337,12 +350,7 @@ public class ApplyPerformanceTest {
     void uOfLargeDocumentInHighlighterIsSmall() throws Exception {
         _guard.allow(Messages.BracketsHighlighter_UnableToGetEditor);
         _guard.allow(Messages.BracketsHighlighter_UnableToGetResource);
-        final IPreferenceStore store = Activator.getDefault().getPreferenceStore();
-        final String base = PreferencesConstants.preferencePath(PROCESSOR);
-        store.setDefault(base + PreferencesConstants.Surrounding.Enable, true);
-        store.setDefault(base + PreferencesConstants.Surrounding.NumBracketsToShow, PreferencesConstants.MAX_PAIRS);
-        store.setDefault(base + PreferencesConstants.Surrounding.MinDistanceBetweenBrackets, 1);
-        store.setDefault(base + PreferencesConstants.Surrounding.ShowBrackets, "(){}"); //$NON-NLS-1$
+        setSurroundingDefaults();
 
         final Path csv = Files.createTempFile("apply-perf", ".csv"); //$NON-NLS-1$ //$NON-NLS-2$
         Files.delete(csv);
@@ -355,18 +363,7 @@ public class ApplyPerformanceTest {
             final SourceViewer viewer = new SourceViewer(shell, null, SWT.NONE);
             final Document doc = new Document(bigJava(METHODS));
             viewer.setDocument(doc);
-            final ProcessorConfiguration conf = new ProcessorConfiguration(PROCESSOR);
-            for (final String type : List.of("method", "if", "for", "while")) { //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-                final ProcessorConfiguration.HintConfiguration h = conf.getHintConfiguration();
-                h.setAttr(type, PreferencesConstants.Hints.WhenToShow.SHOW_IN_EDITOR, "true"); //$NON-NLS-1$
-                h.setAttr(type, PreferencesConstants.Hints.WhenToShow.MIN_LINES_DISTANCE, "2"); //$NON-NLS-1$
-                h.setAttr(type, PreferencesConstants.Hints.Display.STRIP_WHITESPACE, "false"); //$NON-NLS-1$
-                h.setAttr(type, PreferencesConstants.Hints.Display.MAX_LENGTH, "30"); //$NON-NLS-1$
-                h.setAttr(type, PreferencesConstants.Hints.Display.Ellipsis.ATTR, PreferencesConstants.Hints.Display.Ellipsis.VAL_END);
-                h.setAttr(type, PreferencesConstants.Hints.Font.ITALIC, "false"); //$NON-NLS-1$
-                h.setColor(type, true, new RGB(0, 0, 0));
-                h.setColor(type, false, new RGB(255, 255, 255));
-            }
+            final ProcessorConfiguration conf = hintsShownConfiguration();
             assertTrue(highlighter.Init(new BlockProcessor(doc), new MinimalEditorPart(new PlainInput()), doc, viewer, conf), "Init"); //$NON-NLS-1$
             viewer.getTextWidget().setCaretOffset(editOffset(doc.get()));
 
@@ -388,6 +385,96 @@ public class ApplyPerformanceTest {
             Arrays.sort(afterEdits);
             final long median = afterEdits[afterEdits.length / 2];
             assertTrue(median < U_BOUND_MS, "U after an edit " + median + " ms (median)"); //$NON-NLS-1$ //$NON-NLS-2$
+        } finally {
+            highlighter.dispose();
+            shell.dispose();
+            Files.deleteIfExists(csv);
+        }
+    }
+
+    private static void setSurroundingDefaults() {
+        final IPreferenceStore store = Activator.getDefault().getPreferenceStore();
+        final String base = PreferencesConstants.preferencePath(PROCESSOR);
+        store.setDefault(base + PreferencesConstants.Surrounding.Enable, true);
+        store.setDefault(base + PreferencesConstants.Surrounding.NumBracketsToShow, PreferencesConstants.MAX_PAIRS);
+        store.setDefault(base + PreferencesConstants.Surrounding.MinDistanceBetweenBrackets, 1);
+        store.setDefault(base + PreferencesConstants.Surrounding.ShowBrackets, "(){}"); //$NON-NLS-1$
+    }
+
+    /** Configuration that shows the hints {@link BlockProcessor} produces. */
+    private static ProcessorConfiguration hintsShownConfiguration() {
+        final ProcessorConfiguration conf = new ProcessorConfiguration(PROCESSOR);
+        for (final String type : List.of("method", "if", "for", "while")) { //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            final ProcessorConfiguration.HintConfiguration h = conf.getHintConfiguration();
+            h.setAttr(type, PreferencesConstants.Hints.WhenToShow.SHOW_IN_EDITOR, "true"); //$NON-NLS-1$
+            h.setAttr(type, PreferencesConstants.Hints.WhenToShow.MIN_LINES_DISTANCE, "2"); //$NON-NLS-1$
+            h.setAttr(type, PreferencesConstants.Hints.Display.STRIP_WHITESPACE, "false"); //$NON-NLS-1$
+            h.setAttr(type, PreferencesConstants.Hints.Display.MAX_LENGTH, "30"); //$NON-NLS-1$
+            h.setAttr(type, PreferencesConstants.Hints.Display.Ellipsis.ATTR, PreferencesConstants.Hints.Display.Ellipsis.VAL_END);
+            h.setAttr(type, PreferencesConstants.Hints.Font.ITALIC, "false"); //$NON-NLS-1$
+            h.setColor(type, true, new RGB(0, 0, 0));
+            h.setColor(type, false, new RGB(255, 255, 255));
+        }
+        return conf;
+    }
+
+    /**
+     * Painting the visible part of a large document must not cost time per hint in the whole document: each paint is
+     * on the UI thread and happens on every keystroke (it took up to a second in a 9,500-line file).
+     */
+    @Test
+    void paintOfLargeDocumentIsFast() throws Exception {
+        _guard.allow(Messages.BracketsHighlighter_UnableToGetEditor);
+        _guard.allow(Messages.BracketsHighlighter_UnableToGetResource);
+        setSurroundingDefaults();
+
+        final Path csv = Files.createTempFile("paint-perf", ".csv"); //$NON-NLS-1$ //$NON-NLS-2$
+        Files.delete(csv);
+        System.setProperty(TIMING_PROP, csv.toString());
+        ProcessingTimer.resetForTest();
+
+        final Shell shell = new Shell(_display);
+        final BracketsHighlighter highlighter = new BracketsHighlighter();
+        try {
+            shell.setLayout(new FillLayout());
+            final SourceViewer viewer = new SourceViewer(shell, null, SWT.V_SCROLL | SWT.H_SCROLL);
+            final Document doc = new Document(bigJava(METHODS));
+            viewer.setDocument(doc);
+            shell.setSize(800, 600);
+            shell.open();
+            assertTrue(highlighter.Init(new BlockProcessor(doc), new MinimalEditorPart(new PlainInput()), doc, viewer, hintsShownConfiguration()), "Init"); //$NON-NLS-1$
+            assertTrue(UiWait.waitUntil(_display, () -> uCount(csv) >= 1, WAIT_MS), "first result applied"); //$NON-NLS-1$
+
+            final StyledText text = viewer.getTextWidget();
+            text.setTopIndex(doc.getNumberOfLines() / 2);
+            final int paints = 10;
+            final int before = values(csv, "P").size(); //$NON-NLS-1$
+            // call paintControl directly with the viewport as clipping area: OS paint events are not delivered
+            // reliably in headless CI (xvfb), and the cost being measured is entirely inside paintControl
+            final Image image = new Image(_display, 800, 600);
+            final GC gc = new GC(image);
+            try {
+                for (int k = 0; k < paints; k++) {
+                    final Event e = new Event();
+                    e.widget = text;
+                    e.display = _display;
+                    e.gc = gc;
+                    e.x = 0;
+                    e.y = 0;
+                    e.width = 800;
+                    e.height = 600;
+                    highlighter.paintControl(new PaintEvent(e));
+                }
+            } finally {
+                gc.dispose();
+                image.dispose();
+            }
+            final List<Long> p = values(csv, "P"); //$NON-NLS-1$
+            assertEquals(paints, p.size() - before, "paints recorded"); //$NON-NLS-1$
+            final long[] ms = p.subList(before, p.size()).stream().mapToLong(v -> v / 1_000_000).sorted().toArray();
+            System.out.println("ApplyPerformanceTest: paint " + Arrays.toString(ms) + " ms"); //$NON-NLS-1$ //$NON-NLS-2$
+            final long median = ms[ms.length / 2];
+            assertTrue(median < PAINT_BOUND_MS, "paint took " + median + " ms (median)"); //$NON-NLS-1$ //$NON-NLS-2$
         } finally {
             highlighter.dispose();
             shell.dispose();

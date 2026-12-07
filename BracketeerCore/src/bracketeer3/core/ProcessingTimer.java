@@ -28,7 +28,8 @@ import bracketeer3.Activator;
  * {@code -Dbracketeer3.timing=<csv file>} is set; otherwise every method returns immediately.
  * <p>
  * Events: T0 last documentChanged, T1 process() start, T2 process() end, T3 UI updated, U nanoseconds spent on the UI
- * thread (value column). CSV line: {@code nanoTime,event,identityHash(source),value}.
+ * thread (value column), H highlighter attached to an editor, P nanoseconds spent in one {@code paintControl} (value
+ * column). CSV line: {@code nanoTime,event,identityHash(source),value}.
  */
 final class ProcessingTimer {
     static final String PROPERTY = "bracketeer3.timing"; //$NON-NLS-1$
