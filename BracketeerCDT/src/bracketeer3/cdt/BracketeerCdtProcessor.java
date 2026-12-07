@@ -59,10 +59,9 @@ public class BracketeerCdtProcessor extends BracketeerProcessor {
 
     private final CPairMatcher _matcher;
 
-    private final ICElement _celem;
     private IDocument _doc;
 
-    private IASTTranslationUnit _ast;
+    private final AstSupplier _astSupplier;
 
 //    @SuppressWarnings("restriction")
 //    class AstRunner implements ASTCache.ASTRunnable
@@ -87,11 +86,35 @@ public class BracketeerCdtProcessor extends BracketeerProcessor {
 //    }
 
     public BracketeerCdtProcessor(final IEditorPart part, final IDocument doc) {
+        this(doc, editorSupplier(CDTUITools.getEditorInputCElement(part.getEditorInput())));
+    }
+
+    BracketeerCdtProcessor(final IDocument doc, final AstSupplier astSupplier) {
         super(doc);
 
-        _celem = CDTUITools.getEditorInputCElement(part.getEditorInput());
+        _astSupplier = astSupplier;
         _matcher = new CPairMatcher(BRACKETS);
         _doc = doc;
+    }
+
+    /** Parses the translation unit of the editor input (found when the processor is created) on every run. */
+    private static AstSupplier editorSupplier(final ICElement celem) {
+        return (doc, cancel, action) -> action.run(parseEditorAst(celem));
+    }
+
+    private static IASTTranslationUnit parseEditorAst(final ICElement celem) {
+        try {
+            if (celem == null) {
+                return null;
+            }
+
+            final ITranslationUnit tu = (ITranslationUnit) celem;
+            return tu.getAST(null, ITranslationUnit.AST_SKIP_ALL_HEADERS | ITranslationUnit.AST_CONFIGURE_USING_SOURCE_CONTEXT
+                    | ITranslationUnit.AST_SKIP_TRIVIAL_EXPRESSIONS_IN_AGGREGATE_INITIALIZERS | ITranslationUnit.AST_PARSE_INACTIVE_CODE);
+        } catch (final CoreException e) {
+            Activator.log(e);
+            return null;
+        }
     }
 
     private BracketsPair getMatchingPair(int offset) throws BadLocationException {
@@ -149,9 +172,10 @@ public class BracketeerCdtProcessor extends BracketeerProcessor {
 
         try {
             _doc = doc;
-            updateAst();
-            processBrackets(container);
-            processAst(container);
+            _astSupplier.withAst(doc, _cancelProcessing, ast -> {
+                processBrackets(ast, container);
+                processAst(ast, container);
+            });
         } catch (final BadLocationException e) {
             _cancelProcessing.set(true);
         }
@@ -161,8 +185,8 @@ public class BracketeerCdtProcessor extends BracketeerProcessor {
         }
     }
 
-    private void processBrackets(final IBracketeerProcessingContainer container) throws BadLocationException {
-        final List<Position> inactiveCode = collectInactiveCodePositions(_ast);
+    private void processBrackets(final IASTTranslationUnit ast, final IBracketeerProcessingContainer container) throws BadLocationException {
+        final List<Position> inactiveCode = collectInactiveCodePositions(ast);
         _matcher.updateInactiveCodePositions(inactiveCode);
         for (int i = 1; i < _doc.getLength() + 1; i++) {
             if (_cancelProcessing.get()) {
@@ -186,8 +210,8 @@ public class BracketeerCdtProcessor extends BracketeerProcessor {
     }
 
 //    @SuppressWarnings("restriction")
-    private void processAst(final IBracketeerProcessingContainer container) throws BadLocationException {
-        if (_ast == null) {
+    private void processAst(final IASTTranslationUnit ast, final IBracketeerProcessingContainer container) throws BadLocationException {
+        if (ast == null) {
             return;
         }
 
@@ -199,30 +223,12 @@ public class BracketeerCdtProcessor extends BracketeerProcessor {
 
         final ClosingBracketHintVisitor visitor = new ClosingBracketHintVisitor(container, _cancelProcessing, _hintConf);
 
-        _ast.accept(visitor);
+        ast.accept(visitor);
         // runner.runOnAST(null, ast);
 
-        final IASTPreprocessorStatement[] stmts = _ast.getAllPreprocessorStatements();
+        final IASTPreprocessorStatement[] stmts = ast.getAllPreprocessorStatements();
         final PreprocessorVisitor preVisotor = new PreprocessorVisitor(container, _cancelProcessing, _hintConf);
         preVisotor.visit(stmts);
-    }
-
-    private void updateAst() {
-        try {
-            _ast = null;
-            if (_celem == null) {
-                return;
-            }
-
-            final ITranslationUnit tu = (ITranslationUnit) _celem;
-            IASTTranslationUnit ast;
-            ast = tu.getAST(null, ITranslationUnit.AST_SKIP_ALL_HEADERS | ITranslationUnit.AST_CONFIGURE_USING_SOURCE_CONTEXT
-                    | ITranslationUnit.AST_SKIP_TRIVIAL_EXPRESSIONS_IN_AGGREGATE_INITIALIZERS | ITranslationUnit.AST_PARSE_INACTIVE_CODE);
-
-            _ast = ast;
-        } catch (final CoreException e) {
-            Activator.log(e);
-        }
     }
 
     /**
