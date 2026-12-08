@@ -182,6 +182,7 @@ public class BracketeerCdtProcessor extends BracketeerProcessor {
             }
         }
         if (inInactiveCode) {
+            // handle unterminated #if - http://bugs.eclipse.org/255018
             final int inactiveCodeEnd = doc.getLength();
             positions.add(createInactiveCodePosition(doc, inactiveCodeStart, inactiveCodeEnd, true));
         }
@@ -210,6 +211,7 @@ public class BracketeerCdtProcessor extends BracketeerProcessor {
                 }
             }
         } catch (final BadLocationException x) {
+            // concurrent modification?
         }
         return new Position(startOffset, endOffset - startOffset);
     }

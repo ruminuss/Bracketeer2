@@ -45,7 +45,7 @@ flowchart TD
         G -->|캐럿 이동 때도 다시 그림| H["paintControl<br/>괄호 색과 힌트를 에디터에 그림"]
     end
     subgraph BG["문서별 Job (JobDocumentProcessing)"]
-        E["문서 변경 → 250ms 뒤 schedule<br/>DocumentRule로 같은 문서는 한 번에 하나"] --> F["processor.process(result)<br/>CDT: PairMatcher + AST 방문자<br/>JDT: BracketScanner + AST 방문자"]
+        E["문서 변경 → 250ms 뒤 schedule<br/>DocumentRule로 같은 문서는 한 번에 하나"] --> F["processor.process(result)<br/>CDT: AST 방문자 + BracketScanner<br/>JDT: BracketScanner + AST 방문자"]
         F -->|도중에 문서가 바뀌면 취소 후 다시 예약| E
     end
     D -->|start| E
@@ -56,6 +56,21 @@ JDT 처리기(`BracketeerJdtProcessor`)는 두 단계로 돈다.
 
 1. `BracketScanner`가 문서를 한 번 훑어 `()[]{}` 짝과 짝 없는 괄호를 찾는다. 기본 영역(코드)은 문서 전체가 괄호 종류별 스택을 함께 쓰고, 문자열·주석·텍스트 블록 영역은 영역마다 새 스택을 쓴다. 짝 없는 괄호는 코드 영역에서만 표시한다.
 2. `EditorAstSupplier`가 AST를 구한다. 실행마다 에디터 입력에서 타입 루트를 새로 구하고, 에디터가 이미 만들어 둔 공유 AST(`SharedASTProvider.WAIT_NO`)가 있고 길이가 문서와 같으면 그것을 쓴다. 없으면 기다리지 않고 문법 오류 복구를 켠 `ASTParser`로 직접 파싱한다. `CancelMonitor`가 처리 취소 플래그를 진행 모니터로 넘겨 취소된 실행은 파싱하지 않는다. `ClosingBracketHintVisitor`는 AST를 읽기만 하며(공유 AST일 수 있음) 메서드·람다·초기화 블록마다 범위 스택을 따로 쌓아 `break`·`continue`·switch 힌트를 붙이고, `<>` 짝은 실제 `<`·`>` 글자 위치에 넣는다. 위치가 문서와 맞지 않는 노드는 그 항목만 건너뛴다. 처리 취소는 문서가 처리 중에 바뀐 경우에만 일어난다.
+
+CDT 처리기(`BracketeerCdtProcessor`)도 두 단계로 돈다.
+
+1. `EditorAstSupplier`가 실행마다 에디터의 작업 사본(working copy)을 새로 구하고, 프로젝트의 `IIndex`를 얻어 읽기 잠금을 잡은 뒤 `getAST(index, AST_SKIP_INDEXED_HEADERS | AST_CONFIGURE_USING_SOURCE_CONTEXT …)`로 파싱한다. 잠금을 잡은 뒤에도 취소를 한 번 더 보고, 잠금은 `finally`에서 푼다. 색인기가 꺼졌거나(`ID_NO_INDEXER`) 색인이 없으면 `AST_SKIP_ALL_HEADERS`로 파싱한다. 잠금 안에서는 비활성 코드 위치(`#if`로 꺼진 영역)를 모으고 `ClosingBracketHintVisitor`·`PreprocessorVisitor`를 돌린다. 방문자는 이 문서 파일의 노드만 보고(`isPartOfTranslationUnitFile`), 위치가 문서 밖인 노드는 건너뛴다. 함수·람다마다 범위 스택을 따로 쌓아 범위 기반 for, `continue`, 선언형 조건(`switch (int k = …)`)도 처리한다. `<>` 짝은 템플릿 id, 템플릿 선언, C++ 캐스트, `#include <x>`에 대해서만 실제 `<`·`>` 글자 위치에 넣는다.
+2. 잠금을 푼 뒤 `BracketScanner`가 C 분할(partitioning)을 따라 문서를 한 번 훑어 `()[]{}` 짝과 짝 없는 괄호를 찾는다. 비활성 영역은 영역마다 새 스택을 쓰고, 그 안의 짝 없는 괄호는 표시하지 않는다.
+
+CDT 에디터는 사이트 ID `CUIPlugin.EDITOR_ID`이거나 클래스 계층에 `CEditor`가 있고, 문서에 `ICPartitions.C_PARTITIONING` 분할기가 있을 때 알아본다. 최소 버전은 cdt.core 9.3, cdt.ui 9.1이다.
+
+CDT 에디터 자체와 다르게 보일 수 있는 경우:
+
+- 색인기를 끄면 헤더의 매크로를 모르므로, 헤더 매크로에 기대는 `#if` 영역은 매크로가 정의되지 않은 것으로 본다. CDT 에디터도 색인기가 꺼지면 같게 칠한다(3단계 수동 점검에서 확인).
+- 색인이 아직 만들어지지 않은 헤더는 실행마다 다시 파싱된다. 색인이 끝나면 빨라진다.
+- 편집마다 CDT 조정기(reconciler)와 별도로 한 번 더 파싱한다. 조정기의 AST를 공유하지 않는다.
+- `<>` 짝은 AST에서만 나온다. AST가 없을 때, 비활성 코드 안, `template<>`, 템플릿 템플릿 인자의 안쪽 목록, 괄호 글자 자리에 주석이나 매크로가 있을 때는 `<>` 짝이 없다.
+- 비활성 코드의 괄호는 그 영역 안에서만 짝을 짓고 짝 없는 괄호로 표시하지 않으며, 힌트도 붙지 않는다.
 
 분석 결과는 먼저 `ProcessingResult`에 모였다가, UI 스레드에서 `BracketeerProcessingContainer.apply`로 한 번에 반영된다. 반영은 기존 항목을 키로 찾는 해시 색인을 써서, 큰 파일에서도 수 ms 안에 끝난다. 컨테이너와 하이라이터는 UI 스레드에서만 다루므로 잠금이 없다. 문서 위치는 Eclipse `Position`으로 추적되므로, 편집 중에도 다음 분석 전까지 표시가 따라 움직인다. 캐럿이 움직이면 분석 없이 `caretMovedTo` → `updateSurroundingPairsToPaint`만 돌아 주변 괄호 색을 다시 고른다.
 
@@ -194,7 +209,7 @@ Java 21 변경은 Eclipse를 Java 17 이하로 실행하는 사용자에게서 �
 
 - 매 변경마다 문서 전체를 다시 분석한다(부분 분석 없음).
 - JDT는 Java 에디터의 표준 ID로 에디터를 알아본다. 다른 ID로 등록된 서드파티 Java 에디터에는 붙지 않는다.
-- CDT의 `CHeuristicScanner`는 Eclipse 내부 코드를 복사해 온 것이다. 원본이 바뀌어도 따라가지 않는다. (JDT는 2단계에서 `BracketScanner`로 바꿨다.)
+- CDT 에디터와 다르게 보일 수 있는 경우는 위 "동작 흐름"의 CDT 절에 적었다. (옛 `CHeuristicScanner` 복사본은 3단계에서 `BracketScanner`로 바꾸며 지웠다.)
 - 색상 단계는 커서 주변 4단계가 최대다(`MAX_PAIRS`).
 - Java 21 미만 JVM에서는 로드되지 않는다.
 
