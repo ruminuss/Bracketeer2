@@ -16,6 +16,7 @@ import java.util.Collections;
 import java.util.EmptyStackException;
 import java.util.List;
 import java.util.Stack;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.eclipse.cdt.core.dom.ast.IASTFileLocation;
 import org.eclipse.cdt.core.dom.ast.IASTPreprocessorElifStatement;
@@ -26,119 +27,34 @@ import org.eclipse.cdt.core.dom.ast.IASTPreprocessorIfdefStatement;
 import org.eclipse.cdt.core.dom.ast.IASTPreprocessorIfndefStatement;
 import org.eclipse.cdt.core.dom.ast.IASTPreprocessorStatement;
 import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.eclipse.cdt.core.model.ICElement;
-import org.eclipse.cdt.core.model.ITranslationUnit;
-//import org.eclipse.cdt.internal.core.model.ASTCache;
-//import org.eclipse.cdt.internal.ui.editor.ASTProvider;
-import org.eclipse.cdt.ui.CDTUITools;
-import org.eclipse.cdt.ui.text.ICPartitions;
-import org.eclipse.core.runtime.CoreException;
 import org.eclipse.jface.text.BadLocationException;
 import org.eclipse.jface.text.IDocument;
 import org.eclipse.jface.text.IRegion;
 import org.eclipse.jface.text.Position;
-import org.eclipse.jface.text.TextUtilities;
-import org.eclipse.jface.text.source.ICharacterPairMatcher;
 import org.eclipse.ui.IEditorPart;
 
-import bracketeer3.cdt.core.internals.CPairMatcher;
-import bracketeer3.common.BracketsPair;
 import bracketeer3.common.IBracketeerProcessingContainer;
-import bracketeer3.common.SingleBracket;
-import bracketeer3.common.Utils;
 import bracketeer3.extensionpoint.BracketeerProcessor;
 
 public class BracketeerCdtProcessor extends BracketeerProcessor {
-    protected final static char[] BRACKETS = { '{', '}', '(', ')', '[', ']', '<', '>' };
-
-    /*
-     * Lonely brackets is different from BRACKETS because matching an angular bracket is heuristic. So I
-     * don't want to have false positives
-     */
-    protected final static String LONELY_BRACKETS = "()[]{}"; //$NON-NLS-1$
-
-    private final CPairMatcher _matcher;
-
-    private final ICElement _celem;
     private IDocument _doc;
 
-    private IASTTranslationUnit _ast;
-
-//    @SuppressWarnings("restriction")
-//    class AstRunner implements ASTCache.ASTRunnable
-//    {
-//        IBracketeerProcessingContainer _container;
-//
-//        public AstRunner(IBracketeerProcessingContainer container)
-//        {
-//            _container = container;
-//        }
-//
-//        @Override
-//        public IStatus runOnAST(ILanguage lang, IASTTranslationUnit ast) throws CoreException
-//        {
-//            ClosingBracketHintVisitor visitor = new ClosingBracketHintVisitor(_container,
-//                                                                              _cancelProcessing,
-//                                                                              _hintConf);
-//            ast.accept(visitor);
-//            return Status.OK_STATUS;
-//        }
-//
-//    }
+    private final AstSupplier _astSupplier;
 
     public BracketeerCdtProcessor(final IEditorPart part, final IDocument doc) {
+        this(doc, new EditorAstSupplier(part));
+    }
+
+    BracketeerCdtProcessor(final IDocument doc, final AstSupplier astSupplier) {
         super(doc);
 
-        _celem = CDTUITools.getEditorInputCElement(part.getEditorInput());
-        _matcher = new CPairMatcher(BRACKETS);
+        _astSupplier = astSupplier;
         _doc = doc;
     }
 
-    private BracketsPair getMatchingPair(int offset) throws BadLocationException {
-        final IRegion region = _matcher.match(_doc, offset);
-        if (region == null) {
-            return null;
-        }
-
-        if (region.getLength() < 1) {
-            throw new RuntimeException(Messages.BracketeerCdtProcessor_ErrLength);
-        }
-
-        final boolean isAnchorOpening = ICharacterPairMatcher.LEFT == _matcher.getAnchor();
-        int targetOffset = isAnchorOpening ? region.getOffset() + region.getLength() : region.getOffset() + 1;
-
-        offset--;
-        targetOffset--;
-
-        if (isAnchorOpening) {
-            return new BracketsPair(offset, _doc.getChar(offset), targetOffset, _doc.getChar(targetOffset));
-        } else {
-            return new BracketsPair(targetOffset, _doc.getChar(targetOffset), offset, _doc.getChar(offset));
-        }
-
-    }
-
-    private SingleBracket getLonelyBracket(final int offset, final List<Position> inactiveCode) throws BadLocationException {
-        final int charOffset = offset - 1;
-        char prevChar;
-
-        prevChar = _doc.getChar(Math.max(charOffset, 0));
-        if (LONELY_BRACKETS.indexOf(prevChar) == -1) {
-            return null;
-        }
-        final String partition = TextUtilities.getContentType(_doc, ICPartitions.C_PARTITIONING, charOffset, false);
-        for (final String partName : ICPartitions.ALL_CPARTITIONS) {
-            if (partName.equals(partition)) {
-                return null;
-            }
-            for (final Position pos : inactiveCode) {
-                if (pos.includes(offset)) {
-                    return null;
-                }
-            }
-        }
-
-        return new SingleBracket(charOffset, Utils.isOpenningBracket(prevChar), prevChar);
+    /** The supplier of the AST; for tests. */
+    AstSupplier astSupplier() {
+        return _astSupplier;
     }
 
     @Override
@@ -149,9 +65,16 @@ public class BracketeerCdtProcessor extends BracketeerProcessor {
 
         try {
             _doc = doc;
-            updateAst();
-            processBrackets(container);
-            processAst(container);
+            // the AST is only valid inside the action (the index read lock is held there); the bracket scan
+            // needs just the inactive positions, so it runs after the lock is released
+            final AtomicReference<List<Position>> inactiveCode = new AtomicReference<>();
+            _astSupplier.withAst(doc, _cancelProcessing, ast -> {
+                inactiveCode.set(collectInactiveCodePositions(ast, doc));
+                processAst(ast, container);
+            });
+            if (inactiveCode.get() != null) {
+                BracketScanner.scan(doc, inactiveCode.get(), _cancelProcessing, container);
+            }
         } catch (final BadLocationException e) {
             _cancelProcessing.set(true);
         }
@@ -161,68 +84,18 @@ public class BracketeerCdtProcessor extends BracketeerProcessor {
         }
     }
 
-    private void processBrackets(final IBracketeerProcessingContainer container) throws BadLocationException {
-        final List<Position> inactiveCode = collectInactiveCodePositions(_ast);
-        _matcher.updateInactiveCodePositions(inactiveCode);
-        for (int i = 1; i < _doc.getLength() + 1; i++) {
-            if (_cancelProcessing.get()) {
-                break;
-            }
-
-            final BracketsPair pair = getMatchingPair(i);
-            if (pair != null) {
-                if (Activator.DEBUG) {
-                    Activator.trace("matching pair added: " + pair.toString()); //$NON-NLS-1$
-                }
-                container.add(pair);
-                continue;
-            }
-
-            final SingleBracket single = getLonelyBracket(i, inactiveCode);
-            if (single != null) {
-                container.add(single);
-            }
-        }
-    }
-
-//    @SuppressWarnings("restriction")
-    private void processAst(final IBracketeerProcessingContainer container) throws BadLocationException {
-        if (_ast == null) {
+    private void processAst(final IASTTranslationUnit ast, final IBracketeerProcessingContainer container) {
+        if (ast == null) {
             return;
         }
 
-//        AstRunner runner = new AstRunner(container);
-//        ASTProvider provider = CUIPlugin.getDefault().getASTProvider();
-//
-//        if( provider.runOnAST(_celem, ASTProvider.WAIT_ACTIVE_ONLY, null, runner) == Status.OK_STATUS)
-//            return;
+        final ClosingBracketHintVisitor visitor = new ClosingBracketHintVisitor(container, _doc, _cancelProcessing, _hintConf);
 
-        final ClosingBracketHintVisitor visitor = new ClosingBracketHintVisitor(container, _cancelProcessing, _hintConf);
+        ast.accept(visitor);
 
-        _ast.accept(visitor);
-        // runner.runOnAST(null, ast);
-
-        final IASTPreprocessorStatement[] stmts = _ast.getAllPreprocessorStatements();
-        final PreprocessorVisitor preVisotor = new PreprocessorVisitor(container, _cancelProcessing, _hintConf);
+        final IASTPreprocessorStatement[] stmts = ast.getAllPreprocessorStatements();
+        final PreprocessorVisitor preVisotor = new PreprocessorVisitor(container, _doc, _cancelProcessing, _hintConf);
         preVisotor.visit(stmts);
-    }
-
-    private void updateAst() {
-        try {
-            _ast = null;
-            if (_celem == null) {
-                return;
-            }
-
-            final ITranslationUnit tu = (ITranslationUnit) _celem;
-            IASTTranslationUnit ast;
-            ast = tu.getAST(null, ITranslationUnit.AST_SKIP_ALL_HEADERS | ITranslationUnit.AST_CONFIGURE_USING_SOURCE_CONTEXT
-                    | ITranslationUnit.AST_SKIP_TRIVIAL_EXPRESSIONS_IN_AGGREGATE_INITIALIZERS | ITranslationUnit.AST_PARSE_INACTIVE_CODE);
-
-            _ast = ast;
-        } catch (final CoreException e) {
-            Activator.log(e);
-        }
     }
 
     /**
@@ -233,7 +106,7 @@ public class BracketeerCdtProcessor extends BracketeerProcessor {
      * @param translationUnit the {@link IASTTranslationUnit}, may be <code>null</code>
      * @return a {@link List} of {@link IRegion}s
      */
-    private List<Position> collectInactiveCodePositions(final IASTTranslationUnit translationUnit) {
+    static List<Position> collectInactiveCodePositions(final IASTTranslationUnit translationUnit, final IDocument doc) {
         if (translationUnit == null) {
             return Collections.emptyList();
         }
@@ -284,7 +157,7 @@ public class BracketeerCdtProcessor extends BracketeerProcessor {
                     inInactiveCode = true;
                 } else if (elseStmt.taken() && inInactiveCode) {
                     final int inactiveCodeEnd = floc.getNodeOffset();
-                    positions.add(createInactiveCodePosition(inactiveCodeStart, inactiveCodeEnd, false));
+                    positions.add(createInactiveCodePosition(doc, inactiveCodeStart, inactiveCodeEnd, false));
                     inInactiveCode = false;
                 }
             } else if (statement instanceof final IASTPreprocessorElifStatement elifStmt) {
@@ -293,7 +166,7 @@ public class BracketeerCdtProcessor extends BracketeerProcessor {
                     inInactiveCode = true;
                 } else if (elifStmt.taken() && inInactiveCode) {
                     final int inactiveCodeEnd = floc.getNodeOffset();
-                    positions.add(createInactiveCodePosition(inactiveCodeStart, inactiveCodeEnd, false));
+                    positions.add(createInactiveCodePosition(doc, inactiveCodeStart, inactiveCodeEnd, false));
                     inInactiveCode = false;
                 }
             } else if (statement instanceof IASTPreprocessorEndifStatement) {
@@ -301,7 +174,7 @@ public class BracketeerCdtProcessor extends BracketeerProcessor {
                     final boolean wasInInactiveCode = inactiveCodeStack.pop();
                     if (inInactiveCode && !wasInInactiveCode) {
                         final int inactiveCodeEnd = floc.getNodeOffset() + floc.getNodeLength();
-                        positions.add(createInactiveCodePosition(inactiveCodeStart, inactiveCodeEnd, true));
+                        positions.add(createInactiveCodePosition(doc, inactiveCodeStart, inactiveCodeEnd, true));
                     }
                     inInactiveCode = wasInInactiveCode;
                 } catch (final EmptyStackException e) {
@@ -310,8 +183,8 @@ public class BracketeerCdtProcessor extends BracketeerProcessor {
         }
         if (inInactiveCode) {
             // handle unterminated #if - http://bugs.eclipse.org/255018
-            final int inactiveCodeEnd = _doc.getLength();
-            positions.add(createInactiveCodePosition(inactiveCodeStart, inactiveCodeEnd, true));
+            final int inactiveCodeEnd = doc.getLength();
+            positions.add(createInactiveCodePosition(doc, inactiveCodeStart, inactiveCodeEnd, true));
         }
         return positions;
     }
@@ -327,8 +200,7 @@ public class BracketeerCdtProcessor extends BracketeerProcessor {
      * @param key         the highlight key
      * @return a position aligned for background highlighting
      */
-    private Position createInactiveCodePosition(int startOffset, int endOffset, final boolean inclusive) {
-        final IDocument document = _doc;
+    private static Position createInactiveCodePosition(final IDocument document, int startOffset, int endOffset, final boolean inclusive) {
         try {
             if (document != null) {
                 final int start = document.getLineOfOffset(startOffset);

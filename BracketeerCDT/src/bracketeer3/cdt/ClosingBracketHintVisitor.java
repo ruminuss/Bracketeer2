@@ -10,16 +10,24 @@
  *******************************************************************************/
 package bracketeer3.cdt;
 
-import java.util.EmptyStackException;
-import java.util.Stack;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Deque;
+import java.util.HashSet;
+import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.Set;
 
 import org.eclipse.cdt.core.dom.ast.ASTVisitor;
 import org.eclipse.cdt.core.dom.ast.IASTBreakStatement;
+import org.eclipse.cdt.core.dom.ast.IASTCastExpression;
 import org.eclipse.cdt.core.dom.ast.IASTCaseStatement;
 import org.eclipse.cdt.core.dom.ast.IASTCompositeTypeSpecifier;
 import org.eclipse.cdt.core.dom.ast.IASTCompoundStatement;
 import org.eclipse.cdt.core.dom.ast.IASTContinueStatement;
 import org.eclipse.cdt.core.dom.ast.IASTDeclSpecifier;
+import org.eclipse.cdt.core.dom.ast.IASTDeclarator;
 import org.eclipse.cdt.core.dom.ast.IASTDeclaration;
 import org.eclipse.cdt.core.dom.ast.IASTDefaultStatement;
 import org.eclipse.cdt.core.dom.ast.IASTDoStatement;
@@ -29,19 +37,29 @@ import org.eclipse.cdt.core.dom.ast.IASTForStatement;
 import org.eclipse.cdt.core.dom.ast.IASTFunctionDeclarator;
 import org.eclipse.cdt.core.dom.ast.IASTFunctionDefinition;
 import org.eclipse.cdt.core.dom.ast.IASTIfStatement;
+import org.eclipse.cdt.core.dom.ast.IASTInitializerClause;
 import org.eclipse.cdt.core.dom.ast.IASTName;
 import org.eclipse.cdt.core.dom.ast.IASTNode;
 import org.eclipse.cdt.core.dom.ast.IASTParameterDeclaration;
 import org.eclipse.cdt.core.dom.ast.IASTSimpleDeclaration;
+import org.eclipse.cdt.core.dom.ast.IASTStandardFunctionDeclarator;
 import org.eclipse.cdt.core.dom.ast.IASTStatement;
+import org.eclipse.cdt.core.dom.ast.IASTTypeId;
 import org.eclipse.cdt.core.dom.ast.IASTSwitchStatement;
 import org.eclipse.cdt.core.dom.ast.IASTWhileStatement;
+import org.eclipse.cdt.core.dom.ast.gnu.c.ICASTKnRFunctionDeclarator;
+import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTForStatement;
 import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTIfStatement;
-import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTNameSpecifier;
-import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTNamedTypeSpecifier;
-import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTQualifiedName;
+import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTLambdaExpression;
+import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTRangeBasedForStatement;
+import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTSwitchStatement;
+import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTCastExpression;
+import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTTemplateDeclaration;
 import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTTemplateId;
+import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTTemplateParameter;
+import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTWhileStatement;
 import org.eclipse.jface.text.BadLocationException;
+import org.eclipse.jface.text.IDocument;
 
 import bracketeer3.common.BracketsPair;
 import bracketeer3.common.Hint;
@@ -72,46 +90,109 @@ public class ClosingBracketHintVisitor extends ASTVisitor {
     }
 
     MutableBool _cancelProcessing;
+    IDocument _doc;
     IBracketeerProcessingContainer _container;
     IHintConfiguration _hintConf;
-    Stack<ScopeInfo> _scopeStack;
+    /** One scope stack per function definition / lambda (the top one is the current). */
+    final Deque<Deque<ScopeInfo>> _scopeStacks = new ArrayDeque<>();
+    /** Statements that actually pushed a scope, so that leave() pops only what was pushed. */
+    private final Set<IASTNode> _pushedStatements = Collections.newSetFromMap(new IdentityHashMap<>());
+    /** Opening offsets of the template brackets already added (a name can be reached more than once). */
+    private final Set<Integer> _templateOpenings = new HashSet<>();
 
-    public ClosingBracketHintVisitor(final IBracketeerProcessingContainer container, final MutableBool cancelProcessing, final IHintConfiguration hintConf) {
+    public ClosingBracketHintVisitor(final IBracketeerProcessingContainer container, final IDocument doc, final MutableBool cancelProcessing,
+            final IHintConfiguration hintConf) {
+        _doc = doc;
         _cancelProcessing = cancelProcessing;
         _container = container;
         _hintConf = hintConf;
 
         shouldVisitStatements = true;
         shouldVisitDeclarations = true;
-        shouldVisitExpressions = true; // not really visiting expressions, see bug 370637.
+        shouldVisitExpressions = true; // needed for lambdas, see bug 370637.
+        shouldVisitNames = true; // template ids, see addTemplateBrackets
 
-        _scopeStack = new Stack<>();
+        _scopeStacks.push(new ArrayDeque<>());
+    }
+
+    private Deque<ScopeInfo> scopes() {
+        return _scopeStacks.peek();
+    }
+
+    private void pushScope(final IASTStatement statement, final String str, final int offset) {
+        scopes().push(new ScopeInfo(str, offset, statement));
+        _pushedStatements.add(statement);
+    }
+
+    /** Whether the closed range [start, end] lies inside the document. */
+    boolean fits(final int start, final int end) {
+        return 0 <= start && start <= end && end < _doc.getLength();
+    }
+
+    /** Adds the hint unless a position does not fit the document (a stale or foreign node): only that hint is lost. */
+    private void addHint(final String type, final int start, final int end, final String text) {
+        if (!fits(start, end)) {
+            return;
+        }
+        try {
+            _container.add(new Hint(type, start, end, text));
+        } catch (final BadLocationException e) {
+            if (Activator.DEBUG) {
+                Activator.log(e);
+            }
+        }
+    }
+
+    /**
+     * The location of a node in this document, or null when it has none or comes from another file (a header, or
+     * a file included in a function body): offsets in another file mean nothing in this document.
+     */
+    private static IASTFileLocation locationInFile(final IASTNode node) {
+        if (node == null || !node.isPartOfTranslationUnitFile()) {
+            return null;
+        }
+        return node.getFileLocation();
+    }
+
+    /** The start offset of the node in this document, -1 if it has none (see {@link #locationInFile}). */
+    private static int offsetOf(final IASTNode node) {
+        final IASTFileLocation location = locationInFile(node);
+        return location == null ? -1 : location.getNodeOffset();
+    }
+
+    /** The offset of the last character of the node in this document, -1 if it has none. */
+    private static int endOffsetOf(final IASTNode node) {
+        final IASTFileLocation location = locationInFile(node);
+        return location == null ? -1 : location.getNodeOffset() + location.getNodeLength() - 1;
+    }
+
+    @Override
+    public int visit(final IASTExpression expression) {
+        if (expression instanceof ICPPASTLambdaExpression) {
+            _scopeStacks.push(new ArrayDeque<>());
+        } else if (expression instanceof ICPPASTCastExpression) {
+            addCastBrackets((ICPPASTCastExpression) expression);
+        }
+        return shouldContinue();
+    }
+
+    @Override
+    public int leave(final IASTExpression expression) {
+        if (expression instanceof ICPPASTLambdaExpression && _scopeStacks.size() > 1) {
+            _scopeStacks.pop();
+        }
+        return super.leave(expression);
     }
 
     @Override
     public int leave(final IASTStatement statement) {
-        try {
-            if (statement instanceof IASTSwitchStatement || statement instanceof IASTForStatement || statement instanceof IASTWhileStatement
-                    || statement instanceof IASTDoStatement) {
-                ScopeInfo scope;
-                if (statement instanceof IASTSwitchStatement) {
-                    scope = _scopeStack.peek();
-                    if (scope._statement instanceof IASTCaseStatement || scope._statement instanceof IASTDefaultStatement) {
-                        _scopeStack.pop();
-                    }
+        if (_pushedStatements.remove(statement)) {
+            final Deque<ScopeInfo> scopes = scopes();
+            // pops also the case/default entry of a switch
+            while (!scopes.isEmpty()) {
+                if (scopes.pop()._statement == statement) {
+                    break;
                 }
-
-                scope = _scopeStack.pop();
-                if (!scope._statement.getClass().equals(statement.getClass())) {
-                    if (Activator.DEBUG) {
-                        Activator.log("Lost track of scope. Expected:" + scope._statement + //$NON-NLS-1$
-                                " but was:" + statement); //$NON-NLS-1$
-                    }
-                }
-            }
-        } catch (final EmptyStackException e) {
-            if (Activator.DEBUG) {
-                Activator.log(e);
             }
         }
 
@@ -133,6 +214,10 @@ public class ClosingBracketHintVisitor extends ASTVisitor {
                 visitFor((IASTForStatement) statement);
             }
 
+            if (statement instanceof ICPPASTRangeBasedForStatement) {
+                visitRangeFor((ICPPASTRangeBasedForStatement) statement);
+            }
+
             if (statement instanceof IASTWhileStatement) {
                 visitWhile((IASTWhileStatement) statement);
             }
@@ -149,56 +234,74 @@ public class ClosingBracketHintVisitor extends ASTVisitor {
                 visitBreak(statement);
             }
 
-        } catch (final BadLocationException e) {
-            _cancelProcessing.set(true);
         } catch (final Exception e) {
-            if (!(e instanceof ScopeTraceException) && !(e instanceof EmptyStackException) || Activator.DEBUG) {
+            if (Activator.DEBUG) {
                 Activator.log(e);
             }
         }
         return shouldContinue();
     }
 
-    private void visitBreak(final IASTStatement statement) throws ScopeTraceException, BadLocationException {
-        if (_scopeStack.isEmpty()) {
-            throw new ScopeTraceException("break without scope: " + statement); //$NON-NLS-1$
+    private static boolean isLoop(final IASTStatement statement) {
+        return statement instanceof IASTForStatement || statement instanceof ICPPASTRangeBasedForStatement
+                || statement instanceof IASTWhileStatement || statement instanceof IASTDoStatement;
+    }
+
+    private static boolean isCase(final IASTStatement statement) {
+        return statement instanceof IASTCaseStatement || statement instanceof IASTDefaultStatement;
+    }
+
+    private void visitBreak(final IASTStatement statement) throws ScopeTraceException {
+        final boolean isContinue = statement instanceof IASTContinueStatement;
+
+        ScopeInfo scope = null;
+        for (final ScopeInfo candidate : scopes()) {
+            if (isLoop(candidate._statement) || !isContinue && isCase(candidate._statement)) {
+                scope = candidate;
+                break;
+            }
+        }
+        if (scope == null) {
+            throw new ScopeTraceException("break/continue without scope: " + statement); //$NON-NLS-1$
         }
 
-        final ScopeInfo scope = _scopeStack.peek();
-
-        String hintType;
-        if (scope._statement instanceof IASTForStatement) {
+        final String hintType;
+        if (scope._statement instanceof IASTForStatement || scope._statement instanceof ICPPASTRangeBasedForStatement) {
             hintType = "break-for"; //$NON-NLS-1$
         } else if (scope._statement instanceof IASTWhileStatement) {
             hintType = "break-while"; //$NON-NLS-1$
         } else if (scope._statement instanceof IASTDoStatement) {
             hintType = "break-do"; //$NON-NLS-1$
-        } else if (scope._statement instanceof IASTCaseStatement || scope._statement instanceof IASTDefaultStatement) {
-            hintType = "break-case"; //$NON-NLS-1$
         } else {
-            throw new ScopeTraceException("Unexpect scope (" + scope._statement + ") on break/continue:" + statement); //$NON-NLS-1$ //$NON-NLS-2$
+            hintType = "break-case"; //$NON-NLS-1$
         }
 
-        final int endLoc = statement.getFileLocation().getNodeOffset() + statement.getFileLocation().getNodeLength() - 1;
-        _container.add(new Hint(hintType, scope._offset, endLoc, scope._str));
-
+        final int endLoc = endOffsetOf(statement);
+        if (endLoc < 0 || scope._offset < 0) {
+            return;
+        }
+        addHint(hintType, scope._offset, endLoc, scope._str);
     }
 
     private void visitCase(final IASTStatement statement) throws ScopeTraceException {
         /* TODO: specific params: don't show the switch part (only the case argument) */
 
-        ScopeInfo scope = _scopeStack.peek();
+        final Deque<ScopeInfo> scopes = scopes();
+        ScopeInfo scope = scopes.peek();
+        if (scope == null) {
+            throw new ScopeTraceException("case without scope: " + statement); //$NON-NLS-1$
+        }
         if (!(scope._statement instanceof IASTSwitchStatement)) {
-            if (!(scope._statement instanceof IASTCaseStatement) && !(scope._statement instanceof IASTDefaultStatement)) {
+            if (!isCase(scope._statement)) {
                 throw new ScopeTraceException("Lost track of stack (in case), found:" + scope._statement); //$NON-NLS-1$
             }
 
-            _scopeStack.pop();
-            scope = _scopeStack.peek();
+            scopes.pop();
+            scope = scopes.peek();
         }
 
-        if (!(scope._statement instanceof IASTSwitchStatement)) {
-            throw new ScopeTraceException("Lost track of stack (in case2), found:" + scope._statement); //$NON-NLS-1$
+        if (scope == null || !(scope._statement instanceof IASTSwitchStatement)) {
+            throw new ScopeTraceException("Lost track of stack (in case2), found:" + (scope == null ? null : scope._statement)); //$NON-NLS-1$
         }
 
         String hint = ""; //$NON-NLS-1$
@@ -213,8 +316,7 @@ public class ClosingBracketHintVisitor extends ASTVisitor {
             hint = "default"; //$NON-NLS-1$
         }
 
-        final int startLoc = statement.getFileLocation().getNodeOffset();
-        _scopeStack.push(new ScopeInfo(scope._str + " - " + hint, startLoc, statement)); //$NON-NLS-1$
+        scopes.push(new ScopeInfo(scope._str + " - " + hint, offsetOf(statement), statement)); //$NON-NLS-1$
     }
 
     private void visitDo(final IASTDoStatement statement) {
@@ -224,11 +326,10 @@ public class ClosingBracketHintVisitor extends ASTVisitor {
             hint = cond.getRawSignature();
         }
         hint = "do_while( " + hint + " )"; //$NON-NLS-1$ //$NON-NLS-2$
-        final int startLoc = statement.getFileLocation().getNodeOffset();
-        _scopeStack.push(new ScopeInfo(hint, startLoc, statement));
+        pushScope(statement, hint, offsetOf(statement));
     }
 
-    private void visitIf(final IASTIfStatement statement) throws BadLocationException {
+    private void visitIf(final IASTIfStatement statement) {
         /*
          * TODO: specific params: don't show the if hint if there's an "else if" after it (by checking if
          * the elseClause is an instance of ifstatment)
@@ -244,92 +345,107 @@ public class ClosingBracketHintVisitor extends ASTVisitor {
         final IASTStatement thenClause = statement.getThenClause();
         final IASTStatement elseClause = statement.getElseClause();
 
-        boolean showIfHint = elseClause == null;
-        int endLoc = -1;
-        if (!showIfHint) {
-            if (elseClause.getFileLocation().getStartingLineNumber() != thenClause.getFileLocation().getEndingLineNumber()) {
-                showIfHint = true;
+        if (thenClause != null && thenClause.getFileLocation() != null && statement.getFileLocation() != null) {
+            boolean showIfHint = elseClause == null;
+            int endLoc = -1;
+            if (!showIfHint) {
+                final IASTFileLocation elseLocation = elseClause.getFileLocation();
+                if (elseLocation != null) {
+                    if (elseLocation.getStartingLineNumber() != thenClause.getFileLocation().getEndingLineNumber()) {
+                        showIfHint = true;
+                    }
+
+                    // if the else looks like this "} else {", then show the hint on the "{"
+                    if (!showIfHint && !(elseClause instanceof IASTIfStatement)) {
+                        endLoc = offsetOf(elseClause);
+                        showIfHint = endLoc >= 0; // not for an else from another file
+                    }
+                }
             }
 
-            // if the else looks like this "} else {", then show the hint on the "{"
-            if (!showIfHint && !(elseClause instanceof IASTIfStatement)) {
-                endLoc = elseClause.getFileLocation().getNodeOffset();
-                showIfHint = true;
+            if (showIfHint && !(thenClause instanceof IASTCompoundStatement)) {
+                showIfHint = false;
+            }
+
+            if (showIfHint) {
+                if (endLoc == -1) {
+                    endLoc = endOffsetOf(thenClause);
+                }
+                addHint("if", offsetOf(statement), endLoc, "if( " + hint + " )"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             }
         }
 
-        if (showIfHint && !(thenClause instanceof IASTCompoundStatement)) {
-            showIfHint = false;
-        }
-
-        if (showIfHint) {
-            final IASTFileLocation location = thenClause.getFileLocation();
-            if (endLoc == -1) {
-                endLoc = location.getNodeOffset() + location.getNodeLength() - 1;
-            }
-            final int startLoc = statement.getFileLocation().getNodeOffset();
-            _container.add(new Hint("if", startLoc, endLoc, "if( " + hint + " )")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        }
-
-        if (elseClause != null && !(elseClause instanceof IASTIfStatement) && elseClause instanceof IASTCompoundStatement) {
-            final IASTFileLocation location = elseClause.getFileLocation();
-            endLoc = location.getNodeOffset() + location.getNodeLength() - 1;
-            final int startLoc = location.getNodeOffset();
-            _container.add(new Hint("if", startLoc, endLoc, "else_of_if( " + hint + " )")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        if (elseClause != null && elseClause.getFileLocation() != null && elseClause instanceof IASTCompoundStatement) {
+            addHint("if", offsetOf(elseClause), endOffsetOf(elseClause), "else_of_if( " + hint + " )"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         }
     }
 
-    private void visitSwitch(final IASTSwitchStatement statement) throws BadLocationException {
-        String hint = statement.getControllerExpression().getRawSignature();
-        final IASTFileLocation location = statement.getBody().getFileLocation();
-        final int endLoc = location.getNodeOffset() + location.getNodeLength() - 1;
-        final int startLoc = statement.getFileLocation().getNodeOffset();
+    private void visitSwitch(final IASTSwitchStatement statement) {
+        String hint = ""; //$NON-NLS-1$
+        if (statement.getControllerExpression() != null) {
+            hint = statement.getControllerExpression().getRawSignature();
+        } else if (statement instanceof ICPPASTSwitchStatement && ((ICPPASTSwitchStatement) statement).getControllerDeclaration() != null) {
+            hint = ((ICPPASTSwitchStatement) statement).getControllerDeclaration().getRawSignature();
+        }
         hint = "switch( " + hint + " )"; //$NON-NLS-1$ //$NON-NLS-2$
-        _container.add(new Hint("switch", startLoc, endLoc, hint)); //$NON-NLS-1$
-        _scopeStack.push(new ScopeInfo(hint, startLoc, statement));
+        final int startLoc = offsetOf(statement);
+        pushScope(statement, hint, startLoc);
+
+        final IASTStatement body = statement.getBody();
+        if (body != null && body.getFileLocation() != null && startLoc >= 0) {
+            addHint("switch", startLoc, endOffsetOf(body), hint); //$NON-NLS-1$
+        }
     }
 
-    private void visitFor(final IASTForStatement statement) throws BadLocationException {
+    private void visitFor(final IASTForStatement statement) {
         /* TODO: specific params: show also initializer && increment expressions */
 
         final IASTExpression cond = statement.getConditionExpression();
         String hint = ""; //$NON-NLS-1$
         if (cond != null) {
             hint = cond.getRawSignature();
+        } else if (statement instanceof ICPPASTForStatement && ((ICPPASTForStatement) statement).getConditionDeclaration() != null) {
+            hint = ((ICPPASTForStatement) statement).getConditionDeclaration().getRawSignature();
         }
-        hint = "for( " + hint + " )"; //$NON-NLS-1$ //$NON-NLS-2$
-        final int startLoc = statement.getFileLocation().getNodeOffset();
-        _scopeStack.push(new ScopeInfo(hint, startLoc, statement));
-
-        final IASTStatement body = statement.getBody();
-        if (body instanceof IASTCompoundStatement) {
-            final IASTFileLocation location = body.getFileLocation();
-            final int endLoc = location.getNodeOffset() + location.getNodeLength() - 1;
-            _container.add(new Hint("for", startLoc, endLoc, hint)); //$NON-NLS-1$
-        }
+        addLoop(statement, "for", "for( " + hint + " )", statement.getBody()); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 
-    private void visitWhile(final IASTWhileStatement statement) throws BadLocationException {
+    private void visitRangeFor(final ICPPASTRangeBasedForStatement statement) {
+        final IASTDeclaration declaration = statement.getDeclaration();
+        final IASTInitializerClause init = statement.getInitializerClause();
+        final String hint = "for( " + (declaration == null ? "" : declaration.getRawSignature()) + " : " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                + (init == null ? "" : init.getRawSignature()) + " )"; //$NON-NLS-1$ //$NON-NLS-2$
+        addLoop(statement, "for", hint, statement.getBody()); //$NON-NLS-1$
+    }
+
+    private void visitWhile(final IASTWhileStatement statement) {
         final IASTExpression cond = statement.getCondition();
         String hint = ""; //$NON-NLS-1$
         if (cond != null) {
             hint = cond.getRawSignature();
+        } else if (statement instanceof ICPPASTWhileStatement && ((ICPPASTWhileStatement) statement).getConditionDeclaration() != null) {
+            hint = ((ICPPASTWhileStatement) statement).getConditionDeclaration().getRawSignature();
         }
-        hint = "while( " + hint + " )"; //$NON-NLS-1$ //$NON-NLS-2$
-        final int startLoc = statement.getFileLocation().getNodeOffset();
-        _scopeStack.push(new ScopeInfo(hint, startLoc, statement));
+        addLoop(statement, "while", "while( " + hint + " )", statement.getBody()); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+    }
 
-        final IASTStatement body = statement.getBody();
-        if (body instanceof IASTCompoundStatement) {
-            final IASTFileLocation location = body.getFileLocation();
+    private void addLoop(final IASTStatement statement, final String hintType, final String hint, final IASTStatement body) {
+        final int startLoc = offsetOf(statement);
+        pushScope(statement, hint, startLoc);
 
-            final int endLoc = location.getNodeOffset() + location.getNodeLength() - 1;
-            _container.add(new Hint("while", startLoc, endLoc, hint)); //$NON-NLS-1$
+        if (body instanceof IASTCompoundStatement && body.getFileLocation() != null && startLoc >= 0) {
+            addHint(hintType, startLoc, endOffsetOf(body), hint);
         }
     }
 
     @Override
     public int visit(final IASTDeclaration declaration) {
+        if (declaration instanceof IASTFunctionDefinition) {
+            _scopeStacks.push(new ArrayDeque<>());
+        }
+        if (declaration instanceof ICPPASTTemplateDeclaration) {
+            addTemplateDeclarationBrackets((ICPPASTTemplateDeclaration) declaration);
+        }
         try {
             if (declaration instanceof IASTFunctionDefinition) {
                 visitFunc((IASTFunctionDefinition) declaration);
@@ -339,48 +455,65 @@ public class ClosingBracketHintVisitor extends ASTVisitor {
                 visitType((IASTSimpleDeclaration) declaration);
             }
         } catch (final Exception e) {
-            Activator.log(e);
+            if (Activator.DEBUG) {
+                Activator.log(e);
+            }
         }
         return shouldContinue();
     }
 
-    private void visitFunc(final IASTFunctionDefinition declaration) throws BadLocationException {
+    @Override
+    public int leave(final IASTDeclaration declaration) {
+        if (declaration instanceof IASTFunctionDefinition && _scopeStacks.size() > 1) {
+            _scopeStacks.pop();
+        }
+        return super.leave(declaration);
+    }
+
+    private static IASTDeclarator innermost(IASTDeclarator declarator) {
+        while (declarator != null && declarator.getNestedDeclarator() != null) {
+            declarator = declarator.getNestedDeclarator();
+        }
+        return declarator;
+    }
+
+    private void visitFunc(final IASTFunctionDefinition declaration) {
         final IASTStatement body = declaration.getBody();
-        if (!(body instanceof IASTCompoundStatement)) {
+        if (!(body instanceof IASTCompoundStatement) || body.getFileLocation() == null) {
             return;
         }
 
-        // starting a function empties the stack... (which should already be empty on good flow)
-        _scopeStack.clear();
+        final int endLoc = endOffsetOf(body);
 
-        final IASTFileLocation location = body.getFileLocation();
-        final int endLoc = location.getNodeOffset() + location.getNodeLength() - 1;
-
-        final IASTFunctionDeclarator declerator = declaration.getDeclarator();
-        final int startLoc = declerator.getFileLocation().getNodeOffset();
+        final IASTFunctionDeclarator outer = declaration.getDeclarator();
+        final int startLoc = offsetOf(outer);
+        if (startLoc < 0) {
+            return;
+        }
+        final IASTDeclarator declerator = innermost(outer);
 
         final StringBuilder hint = new StringBuilder();
         hint.append(declerator.getName().getRawSignature());
         /* TODO: specific params: exclude function parameters (show only the name) */
         hint.append("( "); //$NON-NLS-1$
-        final IASTNode[] decChildren = declerator.getChildren();
-        boolean firstParam = true;
-        for (final IASTNode node : decChildren) {
-            if (node instanceof final IASTParameterDeclaration param) {
-                if (firstParam) {
-                    firstParam = false;
-                } else {
-                    hint.append(", "); //$NON-NLS-1$
-                }
-                hint.append(param.getDeclarator().getName());
+        final List<String> params = new ArrayList<>();
+        if (declerator instanceof final IASTStandardFunctionDeclarator std) {
+            for (final IASTParameterDeclaration param : std.getParameters()) {
+                final IASTDeclarator paramDeclarator = innermost(param.getDeclarator());
+                params.add(paramDeclarator == null ? "" : paramDeclarator.getName().toString()); //$NON-NLS-1$
+            }
+        } else if (declerator instanceof final ICASTKnRFunctionDeclarator knr) {
+            for (final IASTName name : knr.getParameterNames()) {
+                params.add(name.toString());
             }
         }
+        hint.append(String.join(", ", params)); //$NON-NLS-1$
         hint.append(" )"); //$NON-NLS-1$
 
-        _container.add(new Hint("function", startLoc, endLoc, hint.toString())); //$NON-NLS-1$
+        addHint("function", startLoc, endLoc, hint.toString()); //$NON-NLS-1$
     }
 
-    private void visitType(final IASTSimpleDeclaration declaration) throws BadLocationException {
+    private void visitType(final IASTSimpleDeclaration declaration) {
         /* TODO: specific params: include type('class' / 'struct') */
 
         final IASTDeclSpecifier spec = declaration.getDeclSpecifier();
@@ -390,42 +523,108 @@ public class ClosingBracketHintVisitor extends ASTVisitor {
                 return;
             }
 
-            final IASTFileLocation location = declaration.getFileLocation();
-            final int endLoc = location.getNodeOffset() + location.getNodeLength() - 1;
-            final int startLoc = location.getNodeOffset();
-            _container.add(new Hint("type", startLoc, endLoc, hint)); //$NON-NLS-1$
+            addHint("type", offsetOf(declaration), endOffsetOf(declaration), hint); //$NON-NLS-1$
         }
-
-        if (spec instanceof ICPPASTNamedTypeSpecifier) {
-            final IASTName name = ((ICPPASTNamedTypeSpecifier) spec).getName();
-            addBrackets(name);
-        }
-
     }
 
-    private void addBrackets(final IASTName name) throws BadLocationException {
+    @Override
+    public int visit(final IASTName name) {
         if (name instanceof ICPPASTTemplateId) {
-            final IASTNode[] args = ((ICPPASTTemplateId) name).getTemplateArguments();
-            addBrackets(args);
-        } else if (name instanceof ICPPASTQualifiedName) {
-            // getNames() was removed from CDT; segments may also be decltype specifiers
-            for (final ICPPASTNameSpecifier segment : ((ICPPASTQualifiedName) name).getAllSegments()) {
-                if (segment instanceof IASTName) {
-                    addBrackets((IASTName) segment);
-                }
-            }
+            addTemplateBrackets((ICPPASTTemplateId) name);
         }
+        return shouldContinue();
     }
 
-    private void addBrackets(final IASTNode[] args) throws BadLocationException {
-        if (args == null || args.length == 0) {
+    /**
+     * Pairs the '<' that follows the template name (whitespace skipped) with the last character of the
+     * template id. When either is not the expected character (a comment in between, a macro) no pair is
+     * added: no pair is better than a wrong one.
+     */
+    private void addTemplateBrackets(final ICPPASTTemplateId id) {
+        final IASTName templateName = id.getTemplateName();
+        if (templateName == null) {
             return;
         }
+        final int nameEnd = endOffsetOf(templateName);
+        final int close = endOffsetOf(id);
+        if (nameEnd < 0 || close < 0) {
+            return;
+        }
+        addAnglePair(skipWhitespaceForward(nameEnd + 1), close);
+    }
 
-        final int startLoc = args[0].getFileLocation().getNodeOffset() - 1;
-        final IASTFileLocation endFileLoc = args[args.length - 1].getFileLocation();
-        final int endLoc = endFileLoc.getNodeOffset() + endFileLoc.getNodeLength();
-        _container.add(new BracketsPair(startLoc, '<', endLoc, '>'));
+    /**
+     * Pairs the '<' before the first template parameter with the '>' after the last one. {@code template<>}
+     * has no parameter to anchor on and gets no pair.
+     */
+    private void addTemplateDeclarationBrackets(final ICPPASTTemplateDeclaration declaration) {
+        final ICPPASTTemplateParameter[] parameters = declaration.getTemplateParameters();
+        if (parameters == null || parameters.length == 0) {
+            return;
+        }
+        final int first = offsetOf(parameters[0]);
+        final int last = endOffsetOf(parameters[parameters.length - 1]);
+        if (first < 0 || last < 0) {
+            return;
+        }
+        addAnglePair(skipWhitespaceBackward(first - 1), skipWhitespaceForward(last + 1));
+    }
+
+    /** Pairs the '<' before the type id of a C++ cast ({@code static_cast<T>(x)}) with the '>' after it. */
+    private void addCastBrackets(final ICPPASTCastExpression cast) {
+        if (cast.getOperator() == IASTCastExpression.op_cast) {
+            return;
+        }
+        final IASTTypeId typeId = cast.getTypeId();
+        final int first = offsetOf(typeId);
+        final int last = endOffsetOf(typeId);
+        if (first < 0 || last < 0) {
+            return;
+        }
+        addAnglePair(skipWhitespaceBackward(first - 1), skipWhitespaceForward(last + 1));
+    }
+
+    /** The first offset at or after {@code offset} that is not whitespace (may be the document length). */
+    private int skipWhitespaceForward(int offset) {
+        try {
+            while (offset >= 0 && offset < _doc.getLength() && Character.isWhitespace(_doc.getChar(offset))) {
+                offset++;
+            }
+        } catch (final BadLocationException e) {
+            return -1;
+        }
+        return offset;
+    }
+
+    /** The last offset at or before {@code offset} that is not whitespace (may be -1). */
+    private int skipWhitespaceBackward(int offset) {
+        try {
+            while (offset >= 0 && offset < _doc.getLength() && Character.isWhitespace(_doc.getChar(offset))) {
+                offset--;
+            }
+        } catch (final BadLocationException e) {
+            return -1;
+        }
+        return offset;
+    }
+
+    /**
+     * Adds the '<' '>' pair when both offsets are in the document and really hold these characters (a comment in
+     * between or a macro would put something else there): no pair is better than a wrong one.
+     */
+    private void addAnglePair(final int open, final int close) {
+        try {
+            if (!fits(open, close) || open == close || _doc.getChar(open) != '<' || _doc.getChar(close) != '>') {
+                return;
+            }
+            if (_templateOpenings.add(open)) {
+                _container.add(new BracketsPair(open, '<', close, '>'));
+            }
+        } catch (final BadLocationException e) {
+            if (Activator.DEBUG) {
+                Activator.log(e);
+            }
+        }
     }
 
     private int shouldContinue() {
